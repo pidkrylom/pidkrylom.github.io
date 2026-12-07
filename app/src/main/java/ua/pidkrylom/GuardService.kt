@@ -203,6 +203,8 @@ class GuardService : AccessibilityService() {
                     handler.post { startInstall(ansPkg) }
                 }
             }
+            val taskAnswers = r.optJSONArray("task_answers")
+            if (taskAnswers != null) for (i in 0 until taskAnswers.length()) Notifier.task(this, taskAnswers.getJSONObject(i))
             prefs.rulesJson = r.toString()
             if (r.optString("name").isNotEmpty()) prefs.childName = r.optString("name")
             rules = Rules(r)

@@ -73,4 +73,27 @@ object Notifier {
             .build()
         runCatching { ensureChannel(c).notify(4242, n) }
     }
+
+    /** Батьки перевірили завдання */
+    fun task(c: Context, a: JSONObject) {
+        val approved = a.optBoolean("approved")
+        val minutes = a.optInt("minutes")
+        val label = a.optString("label").takeIf { it.isNotEmpty() && it != "null" }
+        val title = if (approved) "Завдання зараховано! +$minutes хв" else "Завдання ще не зараховано"
+        val text = if (approved) "«${a.optString("title")}» — молодець! " + (if (label != null) "Можна більше часу в $label." else "Можна більше часу в телефоні.")
+                   else "Батьки кажуть, що «${a.optString("title")}» ще не готово. Спробуй ще раз!"
+        val pi = PendingIntent.getActivity(
+            c, (title + text).hashCode(), Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = Notification.Builder(c, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        runCatching { ensureChannel(c).notify((title + text).hashCode(), n) }
+    }
 }

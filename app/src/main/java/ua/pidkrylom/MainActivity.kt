@@ -288,10 +288,15 @@ class MainActivity : Activity() {
         show { col ->
             col.addView(Ui.owl(this, 96).also { Ui.breathe(it) })
             col.addView(Ui.bubble(this, "Бубо на варті!", "Привіт, ${prefs.childName.ifEmpty { "друже" }}! Я поруч, якщо що — питай."))
-            col.addView(Ui.tabs(this, listOf("Сьогодні", "Обмеження", "Налаштування"), doneTab) { doneTab = it; showDone() })
-            when (doneTab) {
+            val withTasks = rules.plus || rules.tasks.isNotEmpty()
+            val names = if (withTasks) listOf("Сьогодні", "Завдання", "Правила", "Налашт.") else listOf("Сьогодні", "Обмеження", "Налаштування")
+            if (doneTab >= names.size) doneTab = 0
+            col.addView(Ui.tabs(this, names, doneTab) { doneTab = it; showDone() })
+            val tab = if (withTasks) doneTab else listOf(0, 2, 3)[doneTab]
+            when (tab) {
                 0 -> todayTab(col, rules)
-                1 -> rulesTab(col, rules)
+                1 -> tasksTab(col, rules)
+                2 -> rulesTab(col, rules)
                 else -> settingsTab(col, rules)
             }
         }
@@ -375,6 +380,45 @@ class MainActivity : Activity() {
             card.addView(Ui.usageRow(this, labels[pkg] ?: pkg, value, progress, (limit != null && min >= limit) || pkg in rules.blocked))
         }
         col.addView(card)
+    }
+
+    private fun tasksTab(col: LinearLayout, rules: Rules) {
+        hint(col, "Виконай завдання від батьків і натисни «Виконав(ла)!». Коли батьки перевірять, ти отримаєш додатковий час.")
+        if (rules.tasks.isEmpty()) {
+            col.addView(Ui.card(this).apply { addView(Ui.label(this@MainActivity, "Поки завдань немає. Можеш сам(а) запропонувати батькам, що зробити!", size = 15f)) })
+            return
+        }
+        rules.tasks.forEach { t ->
+            val reward = "+${fmt(t.minutes)} " + (if (t.label != null) "для ${t.label}" else "телефону")
+            col.addView(Ui.card(this).apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = t.title; setTextColor(Ui.TEXT); textSize = 17f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Нагорода: $reward"; setTextColor(Ui.MUTED); textSize = 14f
+                    setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0)
+                })
+                when (t.status) {
+                    "open", "rejected" -> {
+                        if (t.status == "rejected") addView(Ui.label(this@MainActivity, "Батьки кажуть, що ще не готово. Спробуй ще раз!", Ui.RED, 14f))
+                        addView(Ui.primary(this@MainActivity, "Виконав(ла)!") {
+                            val token = prefs.token ?: return@primary
+                            background({
+                                val r = Api.taskDone(token, t.id)
+                                prefs.rulesJson = Api.poll(token).toString()
+                                GuardService.instance?.reloadRules()
+                                runOnUiThread {
+                                    if (r.optBoolean("ok")) toast("Супер! Батьки отримали повідомлення.") else toast("Не вдалося. Спробуй ще раз.")
+                                    showDone()
+                                }
+                            }) { toast("Немає зв'язку з сервером") }
+                        })
+                    }
+                    "done" -> addView(Ui.label(this@MainActivity, "Чекає, поки батьки перевірять", Ui.MUTED, 14f))
+                    "approved" -> addView(Ui.label(this@MainActivity, "Батьки підтвердили! $reward", Ui.GREEN, 15f))
+                }
+            })
+        }
     }
 
     private fun rulesTab(col: LinearLayout, rules: Rules) {

@@ -21,6 +21,18 @@ class Rules(json: JSONObject?) {
     val approveInstalls: Boolean = json?.optBoolean("approve_installs") ?: false
     /** У батьків Преміум: «ще часу» і дозвіл на нові додатки */
     val premium: Boolean = json?.optBoolean("premium", true) ?: true
+    /** Преміум+: завдання з нагородами */
+    val plus: Boolean = json?.optBoolean("plus") ?: false
+
+    data class Task(val id: Long, val title: String, val minutes: Int, val label: String?, val status: String)
+
+    val tasks: List<Task> = json?.optJSONArray("tasks")?.let { a ->
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            Task(o.optLong("id"), o.optString("title"), o.optInt("minutes"),
+                o.optString("label").takeIf { it.isNotEmpty() && it != "null" }, o.optString("status"))
+        }
+    } ?: emptyList()
     /** Батьки дали ще часу для всього телефону — до цього моменту (мс) */
     val freeUntilMs: Long? = json?.let { if (it.isNull("free_until_ms") || !it.has("free_until_ms")) null else it.optLong("free_until_ms") }
     /** Батьки дозволили встановлювати додатки — до цього моменту (мс) */

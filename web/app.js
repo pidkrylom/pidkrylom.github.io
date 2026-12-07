@@ -27,7 +27,7 @@
     apps: [], sites: [], events: [], requests: [],
     authMode: params.get("mode") === "reg" ? "reg" : "login",
     regName: params.get("name") || "", regRole: params.get("role") === "mom" ? "mom" : "dad",
-    authMsg: "", add: null, lock: null, pin: null, plans: null, plan: { premium: true }, tipIndex: Math.floor(Math.random() * 12), guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
+    authMsg: "", add: null, lock: null, pin: null, plans: null, plan: { premium: true, tier: "premium" }, tasks: [], sales: [], chat: { open: false, msgs: [], unread: 0 }, saleNo: null, tipIndex: Math.floor(Math.random() * 12), guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
   };
 
   // ---------- Допоміжні ----------
@@ -104,12 +104,16 @@
     if (!curChild()) S.cur = S.children.length ? S.children[0].id : null;
     await loadRequests();
     await loadChild();
+    var ps = await sb.rpc("parent_pending_sales");
+    S.sales = ps.error ? [] : (ps.data || []);
     var pl = await sb.rpc("parent_plan");
     if (!pl.error && pl.data) S.plan = pl.data;
     var hp = await sb.rpc("parent_has_pin");
     S.hasPin = hp.error ? true : !!hp.data;
     S.animate = true;
     render();
+    var un = await sb.rpc("parent_unread"); if (!un.error) S.chat.unread = un.data || 0;
+    renderChat();
     // Перший вхід — коротка екскурсія
     var seen = false;
     try { seen = localStorage.getItem("pk_guide_seen") === "1"; } catch (e) {}
@@ -131,6 +135,8 @@
     S.apps = res[0].data || [];
     S.sites = res[1].data || [];
     S.events = res[2].data || [];
+    var tk = await sb.from("tasks").select("*").eq("child_id", S.cur).order("id", { ascending: false }).limit(50);
+    S.tasks = tk.error ? [] : (tk.data || []);
   }
 
   async function refresh() {
@@ -240,7 +246,7 @@
     h += '<button class="btn small" style="margin-top:4px;border-style:dashed" data-act="add-start">+ Додати дитину</button></div>';
     if (k) {
       var nReq = reqsFor(k.id).length;
-      var tabs = [["overview", "Огляд"], ["apps", "Додатки"], ["limits", "Ліміти часу"], ["sites", "Сайти"], ["account", "Акаунт дитини"]];
+      var tabs = [["overview", "Огляд"], ["tasks", "Завдання"], ["apps", "Додатки"], ["limits", "Ліміти часу"], ["sites", "Сайти"], ["account", "Акаунт дитини"]];
       h += '<nav class="card nav" style="padding:8px">' + tabs.map(function (t) {
         return '<button class="' + (S.tab === t[0] ? "on" : "") + '" data-act="tab" data-tab="' + t[0] + '">' + t[1] +
           (t[0] === "overview" && nReq ? '<span class="badge">' + nReq + "</span>" : "") + "</button>";
@@ -248,7 +254,7 @@
     }
     var pu = S.plan && S.plan.premium_until ? new Date(S.plan.premium_until) : null;
     var daysLeft = pu ? Math.ceil((pu - Date.now()) / 86400000) : 0;
-    h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px' + (S.plan.premium ? ';border:2px solid #1B2A4A' : "") + '"><b style="font-size:15px">Тариф: ' + (S.plan.premium ? "Преміум" : "Безкоштовний") + "</b>" +
+    h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px' + (S.plan.premium ? ';border:2px solid #1B2A4A' : "") + '"><b style="font-size:15px">Тариф: ' + (S.plan.tier === "plus" ? "Преміум+" : S.plan.premium ? "Преміум" : "Безкоштовний") + "</b>" +
       '<span class="muted" style="font-size:13px">' + (S.plan.premium ? "Діє до " + pu.toLocaleDateString("uk-UA") + (daysLeft <= 3 ? " (залишилось днів: " + daysLeft + ")" : "") : "1 дитина й базові функції. Преміум — 99 грн/міс.") + "</span>" +
       '<button class="btn small' + (S.plan.premium ? "" : " primary") + '" data-act="plans">' + (S.plan.premium ? "Тарифи й промокод" : "Отримати Преміум") + "</button></div>";
     h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">Код батьків</b>' +
@@ -339,6 +345,7 @@
     if (k.battery != null && k.battery <= 15 && !k.charging) t.push(["Телефон дитини майже розряджений (" + k.battery + "%). Нагадайте поставити його на зарядку.", null, null]);
     if (S.plan && S.plan.premium && S.plan.premium_until && (new Date(S.plan.premium_until) - Date.now()) < 3 * 86400000)
       t.push(["Преміум закінчується " + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + ". Без нього вимкнуться дозвіл на нові додатки й «ще часу».", "Тарифи", "plans"]);
+    if (S.plan && S.plan.tier === "plus" && S.plan.premium && !S.tasks.length) t.push(["Дайте дитині перше завдання з нагородою — це мотивує краще за заборони.", "До завдань", "tab:tasks"]);
     if (!S.hasPin) t.push(["Створіть код батьків: з ним ви дозволяєте нові додатки й додатковий час прямо на телефоні дитини.", "Створити код", "pin-start"]);
     var top = S.apps.filter(function (a) { return !a.unlimited && !a.limit_min && !a.blocked && a.used_today_min >= 60; })[0];
     if (top) t.push([top.label + " — уже " + fmtMin(top.used_today_min) + " сьогодні. Можна дати цьому додатку ліміт.", "До додатків", "tab:apps"]);
@@ -365,12 +372,56 @@
     return h;
   }
 
-  var INTROS = {"overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти. ★ «Завжди дозволено» — для навчальних додатків: не входять у ліміт і працюють у шкільний час.", "limits": "Скільки часу на день можна користуватися телефоном (однаково або по днях тижня), шкільний час і нічний режим.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
+  var INTROS = {"tasks": "Завдання з нагородами: дитина виконує, ви підтверджуєте — і вона отримує додатковий час.", "overview": "Скільки часу дитина провела в телефоні сьогодні, у яких додатках, і запити від неї.", "apps": "«Заблокувати» — додаток не відкриватиметься. «Ліміт» — скільки хвилин на день у ньому можна сидіти. ★ «Завжди дозволено» — для навчальних додатків: не входять у ліміт і працюють у шкільний час.", "limits": "Скільки часу на день можна користуватися телефоном (однаково або по днях тижня), шкільний час і нічний режим.", "sites": "Впишіть адресу сайту, і він не відкриватиметься в браузерах дитини.", "account": "Email і пароль, з якими дитина входить у «Під Крилом» на новому телефоні."};
+
+  function renderSales() {
+    if (!S.sales.length) return "";
+    return S.sales.map(function (sl) {
+      var name = (sl.tier === "plus" ? "Преміум+" : "Преміум") + " на " + (sl.months === 12 ? "рік" : "місяць");
+      if (S.saleNo === sl.id) {
+        return '<form class="card stack" id="sale-no-form" data-id="' + sl.id + '" style="border:2px solid #B42318"><b>Що сталося з промокодом на ' + name + "?</b>" +
+          '<label for="sale-reason" style="margin:0">Опишіть коротко — підтримка одразу побачить</label><textarea class="field" id="sale-reason" rows="3" style="height:auto;padding:10px 14px" placeholder="Наприклад: код не прийшов на пошту"></textarea>' +
+          '<div class="row"><button class="btn danger" type="submit">Надіслати в підтримку</button><button class="btn" type="button" data-act="sale-no-cancel">Назад</button></div></form>';
+      }
+      return '<div class="card stack" style="border:2px solid #1B2A4A;background:rgba(234,240,251,.95)"><b>Ми надіслали вам промокод на ' + name + ". Ви отримали доступ?</b>" +
+        '<div class="muted" style="font-size:14px">Якщо код уже введено в «Тарифи й промокод», натисніть «Так».</div>' +
+        '<div class="row"><button class="btn ok" data-act="sale-yes" data-id="' + sl.id + '">Так, отримали</button><button class="btn" data-act="sale-no" data-id="' + sl.id + '">Ні, не отримали</button></div></div>';
+    }).join("");
+  }
+
+  var TASK_STATUS = { open: "Чекає виконання", done: "Дитина каже: виконано", approved: "Підтверджено, час нараховано", rejected: "Не прийнято" };
+  function taskRow(t) {
+    var reward = "+" + fmtMin(t.reward_minutes) + " " + (t.reward_package ? "для " + esc(t.reward_label || t.reward_package) : "телефону");
+    var h = '<div class="list-row"><div style="flex:1 1 220px;min-width:0"><b>' + esc(t.title) + '</b><div class="muted" style="font-size:13px">Нагорода: ' + reward + " · " + TASK_STATUS[t.status] + "</div></div>";
+    if (t.status === "done") h += '<button class="btn small ok" data-act="task-yes" data-id="' + t.id + '">Підтвердити</button><button class="btn small" data-act="task-no" data-id="' + t.id + '">Не виконано</button>';
+    else if (t.status === "open" || t.status === "rejected") h += '<button class="btn small" data-act="task-del" data-id="' + t.id + '">Прибрати</button>';
+    return h + "</div>";
+  }
+
+  function renderTasks(k) {
+    if (S.plan.tier !== "plus" || !S.plan.premium) {
+      return '<div class="card stack" style="align-items:flex-start"><img src="bubo.svg" alt="" width="64" height="64" class="float"><h3 style="font-size:20px">Завдання з нагородами</h3>' +
+        '<p class="muted" style="margin:0">Дайте дитині завдання, наприклад «Прибрати в кімнаті — 1 година телефону». Дитина натискає «Виконав(ла)», ви підтверджуєте, і час додається сам.</p>' +
+        '<button class="btn primary" data-act="plans-tasks">Доступно в Преміум+</button></div>';
+    }
+    var appOpts = '<option value="">Весь телефон</option>' + S.apps.filter(function (a) { return !a.pending; }).map(function (a) { return '<option value="' + esc(a.package) + '">' + esc(a.label) + "</option>"; }).join("");
+    var h = '<form class="card stack" id="task-form"><h3 style="font-size:17px">Нове завдання</h3>' +
+      '<div><label for="t-title">Що зробити</label><input class="field" id="t-title" maxlength="120" required placeholder="Наприклад: прибрати в кімнаті"></div>' +
+      '<div class="row"><div style="flex:1 1 160px"><label for="t-min">Нагорода</label><select class="field" id="t-min"><option value="15">15 хв</option><option value="30">30 хв</option><option value="60" selected>1 год</option><option value="120">2 год</option></select></div>' +
+      '<div style="flex:2 1 220px"><label for="t-app">Час для</label><select class="field" id="t-app">' + appOpts + "</select></div></div>" +
+      '<button class="btn primary" type="submit" style="align-self:flex-start">Дати завдання</button></form>';
+    h += '<div class="card" style="padding:8px 20px">' + (S.tasks.length ? S.tasks.map(taskRow).join("") : '<p class="muted">Завдань ще немає.</p>') + "</div>";
+    return h;
+  }
 
   function renderTab(k) {
     var h = '<div class="muted" style="display:flex;gap:10px;align-items:flex-start;font-size:15px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4C7BD9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>' + (INTROS[S.tab] || "") + "</span></div>";
+    if (S.tab === "tasks") h += renderTasks(k);
     if (S.tab === "overview") {
+      h += renderSales();
       h += renderRequests(k);
+      var doneTasks = S.tasks.filter(function (t) { return t.status === "done"; });
+      if (doneTasks.length) h += '<div class="card stack" style="border:1px solid #B9E3C8;background:rgba(230,244,236,.9)"><h3 style="font-size:17px">' + esc(k.name) + ' виконав(ла) завдання</h3>' + doneTasks.map(taskRow).join("") + "</div>";
       h += renderTips(k);
       var blocked = S.apps.filter(function (a) { return a.blocked; }).length;
       h += '<div class="row" style="align-items:stretch">' +
@@ -489,6 +540,10 @@
         '<button class="btn primary" type="submit" style="align-self:flex-start">' + (k.login_email ? "Змінити пароль" : "Створити акаунт дитини") + "</button>" +
         (k.login_email ? '<p class="muted" style="margin:0;font-size:14px">Зараз дитина входить як <b>' + esc(k.login_email) + "</b>. Старий пароль показати неможливо: він зберігається зашифрованим.</p>" : "") +
         "</form>";
+      var su = S.plan.support_until ? new Date(S.plan.support_until) : null;
+      h += '<div class="card stack"><h3 style="font-size:17px">Доступ підтримці</h3><p class="muted" style="margin:0;font-size:14px">Якщо щось не працює, дайте підтримці на 24 години доступ до налаштувань дітей (ліміти, розклади, кількість заблокованих додатків). Назви додатків, час і повідомлення дітей підтримка не бачить. Кожен перегляд записується.</p>' +
+        (su ? '<div class="row"><span class="pill green">Доступ дано до ' + su.toLocaleString("uk-UA", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) + '</span><button class="btn small" data-act="support-off">Скасувати доступ</button></div>'
+            : '<button class="btn" style="align-self:flex-start" data-act="support-on">Дати доступ підтримці на 24 години</button>') + "</div>";
       h += '<div class="card stack"><h3 style="font-size:17px">Від\'єднати телефон</h3><p class="muted" style="margin:0;font-size:14px">Захист на телефоні вимкнеться, а всі правила й дані цієї дитини буде видалено. Після цього «Під Крилом» можна видалити з телефону.</p>' +
         (S.confirmDelete
           ? '<div class="row"><button class="btn danger" data-act="del-kid">Так, видалити ' + esc(k.name) + '</button><button class="btn" data-act="del-cancel">Скасувати</button></div>'
@@ -543,7 +598,8 @@
     ["4. Додатки", "На вкладці «Додатки» можна заблокувати будь-який додаток або дати на нього ліміт, наприклад 30 хвилин на день. Перемикач «Питати дозволу на нові додатки» не дасть відкрити нову гру без вашого «так»."],
     ["5. Ліміти часу й сайти", "«Ліміти часу»: скільки годин на день можна користуватися телефоном і нічний режим, коли телефон спить. «Сайти»: впишіть адресу, і вона не відкриється в браузері дитини."],
     ["6. Шкільний час і «Завжди дозволені»", "На вкладці «Ліміти часу» увімкніть «Шкільний час»: дні, години уроків і перерви. Під час уроків працюють лише дзвінки й додатки із зірочкою ★ «Завжди дозволено» (вкладка «Додатки») — наприклад, Duolingo чи калькулятор. Вони й не входять у денний ліміт. Ліміт можна зробити різним для кожного дня тижня."],
-    ["7. Код батьків", "Придумайте свій код з 4–8 цифр (картка зліва). Коли ви поруч з дитиною, можете ввести його на її телефоні, щоб дозволити новий додаток або вимкнути контроль. Або скажіть його дитині, якщо довіряєте."]
+    ["7. Завдання і чат", "У Преміум+ можна давати завдання з нагородою часом: дитина натискає «Виконав(ла)», ви підтверджуєте. Якщо є питання — кнопка чату внизу зліва, підтримка відповість."],
+    ["8. Код батьків", "Придумайте свій код з 4–8 цифр (картка зліва). Коли ви поруч з дитиною, можете ввести його на її телефоні, щоб дозволити новий додаток або вимкнути контроль. Або скажіть його дитині, якщо довіряєте."]
   ];
 
   function renderGuide() {
@@ -564,15 +620,21 @@
 
 
   function renderPlans() {
-    var why = S.plans.reason === "child" ? '<div class="warn">На безкоштовному тарифі можна під\'єднати одну дитину. Щоб додати ще, потрібен Преміум.</div>' : "";
+    var why = S.plans.reason === "child" ? '<div class="warn">На безкоштовному тарифі можна під\'єднати одну дитину. Щоб додати ще, потрібен Преміум.</div>'
+      : S.plans.reason === "plus" ? '<div class="warn">У Преміум можна під\'єднати до 5 дітей. Більше — у Преміум+ (до 10).</div>'
+      : S.plans.reason === "tasks" ? '<div class="warn">Завдання з нагородами — це функція тарифу Преміум+.</div>' : "";
     var mail = CFG.SUPPORT_EMAIL || "pidkrylom.app@gmail.com";
-    setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Тарифи" style="max-width:560px">' +
+    function col(name, price, sub, items, on) {
+      return '<div class="card" style="padding:14px' + (on ? ";border:2px solid #1B2A4A" : "") + '"><b>' + name + '</b><div style="font-size:22px;font-weight:800;margin:4px 0">' + price + '</div><div class="muted" style="font-size:12px">' + sub + '</div><div class="muted" style="font-size:13px;line-height:1.6;margin-top:6px">' + items + "</div></div>";
+    }
+    setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Тарифи" style="max-width:720px">' +
       '<h2 style="font-size:24px;font-weight:800">Тарифи «Під Крилом»</h2>' + why +
-      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' +
-      '<div class="card" style="padding:14px"><b>Безкоштовно</b><div style="font-size:24px;font-weight:800;margin:4px 0">0 грн</div><div class="muted" style="font-size:13px;line-height:1.6">1 дитина<br>Блокування й ліміти<br>Шкільний і нічний режим<br>Сайти, блокування телефону</div></div>' +
-      '<div class="card" style="padding:14px;border:2px solid #1B2A4A"><b>Преміум</b><div style="font-size:24px;font-weight:800;margin:4px 0">99 грн<span class="muted" style="font-size:13px;font-weight:500"> / міс</span></div><div class="muted" style="font-size:13px;line-height:1.6">або 799 грн / рік<br><b style="color:#121A2B">До 5 дітей</b><br><b style="color:#121A2B">Дозвіл на нові додатки</b><br><b style="color:#121A2B">«Ще часу» від дитини</b></div></div></div>' +
-      (S.plan.premium ? '<div class="pill green" style="align-self:flex-start">У вас Преміум до ' + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + "</div>" : "") +
-      '<div><b>Як купити</b><p class="muted" style="margin:4px 0 0;font-size:14px">Оплата карткою на сайті з\'явиться незабаром. Поки напишіть на <a href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent("Преміум Під Крилом") + '">' + esc(mail) + "</a>, і ми надішлемо промокод після оплати.</p></div>" +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">' +
+      col("Безкоштовно", "0 грн", "назавжди", "1 дитина<br>Блокування й ліміти<br>Шкільний і нічний режим<br>Сайти, блокування телефону", S.plan.tier === "free" || !S.plan.premium) +
+      col("Преміум", "99 грн / міс", "або 799 грн / рік", "<b style=\"color:#121A2B\">До 5 дітей</b><br>Дозвіл на нові додатки<br>«Ще часу» від дитини<br>Код батьків на телефоні", S.plan.premium && S.plan.tier === "premium") +
+      col("Преміум+", "149 грн / міс", "або 1199 грн / рік", "Усе з Преміум<br><b style=\"color:#121A2B\">До 10 дітей</b><br><b style=\"color:#121A2B\">Завдання з нагородами</b>", S.plan.premium && S.plan.tier === "plus") + "</div>" +
+      (S.plan.premium ? '<div class="pill green" style="align-self:flex-start">У вас ' + (S.plan.tier === "plus" ? "Преміум+" : "Преміум") + " до " + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + "</div>" : "") +
+      '<div><b>Як купити</b><p class="muted" style="margin:4px 0 0;font-size:14px">Напишіть у чат (кнопка внизу зліва) або на <a href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent("Преміум Під Крилом") + '">' + esc(mail) + "</a>. Після оплати ми надішлемо промокод, а тут ви підтвердите, що отримали доступ.</p></div>" +
       '<form class="row" id="promo-form" style="gap:8px;flex-wrap:nowrap"><label for="promo-in" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Промокод</label>' +
       '<input class="field" id="promo-in" placeholder="Промокод" autocomplete="off" style="flex:1 1 auto;min-width:0;text-transform:uppercase"><button class="btn primary" type="submit">Активувати</button></form>' +
       '<button class="btn" style="border:none" data-act="plans-close">Закрити</button></div></div>', "Тарифи");
@@ -853,6 +915,22 @@
         case "add-start": S.add = { step: 1 }; renderModal(); break;
         case "guide": S.guide = { step: 0 }; renderModal(); break;
         case "plans": S.plans = {}; renderModal(); break;
+        case "plans-tasks": S.plans = { reason: "tasks" }; renderModal(); break;
+        case "sale-yes":
+          await sb.rpc("parent_confirm_sale", { p_id: +el.getAttribute("data-id"), p_received: true, p_reason: null });
+          toast("Дякуємо! Радо бачимо вас у Преміум."); await loadAll(); break;
+        case "sale-no": S.saleNo = +el.getAttribute("data-id"); S.animate = false; render(); break;
+        case "sale-no-cancel": S.saleNo = null; S.animate = false; render(); break;
+        case "support-on": await sb.rpc("parent_support_access", { p_hours: 24 }); toast("Доступ підтримці дано на 24 години"); await loadAll(); break;
+        case "support-off": await sb.rpc("parent_support_access", { p_hours: 0 }); toast("Доступ скасовано"); await loadAll(); break;
+        case "task-yes": case "task-no": {
+          var tr = await sb.rpc("parent_task_review", { p_id: +el.getAttribute("data-id"), p_approve: act === "task-yes" });
+          if (tr.error) return fail(tr.error);
+          toast(act === "task-yes" ? "Час нараховано. Дитина отримає сповіщення." : "Завдання повернуто дитині");
+          await loadChild(); S.animate = false; render(); break;
+        }
+        case "task-del": await sb.rpc("parent_delete_task", { p_id: +el.getAttribute("data-id") }); await loadChild(); S.animate = false; render(); break;
+        case "chat-toggle": toggleChat(); break;
         case "plans-close": S.plans = null; renderModal(); break;
         case "tip-next": S.tipIndex++; S.animate = false; render(); break;
         case "tip-go": {
@@ -920,6 +998,29 @@
     e.preventDefault();
     try {
       if (f.id === "auth-form") return submitAuth();
+      if (f.id === "sale-no-form") {
+        var sid = +f.getAttribute("data-id"), reason = document.getElementById("sale-reason").value.trim();
+        var sr = await sb.rpc("parent_confirm_sale", { p_id: sid, p_received: false, p_reason: reason });
+        if (sr.error) return fail(sr.error);
+        S.saleNo = null; await loadAll();
+        toast("Підтримка вже знає і відповість у чаті");
+        openChat(); return;
+      }
+      if (f.id === "task-form") {
+        var sel = document.getElementById("t-app");
+        var tc = await sb.rpc("parent_create_task", { p_child: S.cur, p_title: document.getElementById("t-title").value, p_minutes: +document.getElementById("t-min").value,
+          p_package: sel.value || null, p_label: sel.value ? sel.options[sel.selectedIndex].text : null });
+        if (tc.error) return fail(tc.error);
+        if (tc.data && tc.data.error === "need_plus") { S.plans = { reason: "tasks" }; renderModal(); return; }
+        toast("Завдання надіслано дитині"); await loadChild(); S.animate = false; render(); return;
+      }
+      if (f.id === "chat-form") {
+        var inp = document.getElementById("chat-in"), body = inp.value.trim(); if (!body) return;
+        var cm = await sb.rpc("parent_send_message", { p_body: body });
+        if (cm.error) return fail(cm.error);
+        if (cm.data && cm.data.error === "too_fast") { toast("Забагато повідомлень. Зачекайте трохи."); return; }
+        inp.value = ""; await loadChat(); return;
+      }
       if (f.id === "promo-form") {
         var pc = document.getElementById("promo-in").value.trim();
         if (!pc) { toast("Введіть промокод"); return; }
@@ -963,7 +1064,8 @@
         S.busy = false;
         if (c.error) { renderModal(); return fail(c.error); }
         if (c.data && c.data.error === "need_premium") { S.add = null; S.plans = { reason: "child" }; renderModal(); return; }
-        if (c.data && c.data.error === "max_children") { renderModal(); toast("У Преміум можна під'єднати до 5 дітей."); return; }
+        if (c.data && c.data.error === "need_plus") { S.add = null; S.plans = { reason: "plus" }; renderModal(); return; }
+        if (c.data && c.data.error === "max_children") { renderModal(); toast("Можна під'єднати до 10 дітей."); return; }
         if (c.data && c.data.error) { renderModal(); toast("Неправильний код. Перевірте цифри на телефоні дитини."); return; }
         S.cur = c.data.child_id;
         S.add = { step: 2, childId: c.data.child_id, name: c.data.name,
@@ -993,11 +1095,51 @@
   document.addEventListener("change", onChange);
   document.addEventListener("submit", onSubmit);
 
+
+  // ---------- Чат з підтримкою (кнопка внизу зліва) ----------
+  var chatEl = document.createElement("div");
+  chatEl.id = "chat-widget";
+  document.body.appendChild(chatEl);
+
+  function renderChat() {
+    if (!S.user) { chatEl.innerHTML = ""; return; }
+    var c = S.chat;
+    var btn = '<button class="chat-fab" data-act="chat-toggle" aria-label="' + (c.open ? "Закрити чат" : "Чат з підтримкою") + '">' +
+      (c.open ? '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+              : '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>') +
+      (c.unread && !c.open ? '<span class="badge" style="position:absolute;top:-4px;right:-4px;margin:0">' + c.unread + "</span>" : "") + "</button>";
+    var panel = "";
+    if (c.open) {
+      panel = '<div class="chat-panel" role="dialog" aria-label="Чат з підтримкою"><div class="chat-head"><img src="bubo.svg" alt="" width="32" height="32"><div><b>Підтримка «Під Крилом»</b><div class="muted" style="font-size:12px">Відповідаємо зазвичай протягом дня</div></div></div>' +
+        '<div class="chat-msgs" id="chat-msgs">' + (c.msgs.length ? c.msgs.map(function (m) {
+          return '<div class="cm ' + (m.system ? "sys" : m.from_staff ? "them" : "me") + '">' + esc(m.body) + "<small>" + (m.from_staff ? esc(m.staff_name || "Підтримка") + " · " : "") +
+            new Date(m.created_at).toLocaleString("uk-UA", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) + "</small></div>";
+        }).join("") : '<div class="muted" style="text-align:center;margin-top:30px">Напишіть нам — допоможемо з налаштуванням, тарифом чи будь-яким питанням.</div>') + "</div>" +
+        '<form class="chat-form" id="chat-form"><label for="chat-in" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Повідомлення</label><textarea id="chat-in" rows="2" maxlength="2000" placeholder="Ваше повідомлення…"></textarea><button class="btn primary" type="submit" aria-label="Надіслати"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l16-8-6 16-3-7z"/></svg></button></form></div>';
+    }
+    chatEl.innerHTML = panel + btn;
+    var m = document.getElementById("chat-msgs"); if (m) m.scrollTop = m.scrollHeight;
+  }
+
+  async function loadChat() {
+    var r = await sb.rpc("parent_messages");
+    if (!r.error) { S.chat.msgs = r.data || []; S.chat.unread = 0; }
+    renderChat();
+  }
+  function openChat() { S.chat.open = true; loadChat(); setTimeout(function () { var i = document.getElementById("chat-in"); if (i) i.focus(); }, 50); }
+  function toggleChat() { if (S.chat.open) { S.chat.open = false; renderChat(); } else openChat(); }
+  setInterval(async function () {
+    if (!S.user) return;
+    if (S.chat.open) { if (!(document.activeElement && document.activeElement.id === "chat-in" && document.activeElement.value)) await loadChat(); return; }
+    var u = await sb.rpc("parent_unread");
+    if (!u.error && u.data !== S.chat.unread) { S.chat.unread = u.data; renderChat(); }
+  }, 10000);
+
   // ---------- Старт ----------
   sb.auth.onAuthStateChange(function (event, session) {
     var u = session ? session.user : null;
     if (u && (!S.user || S.user.id !== u.id)) { S.user = u; setTimeout(loadAll, 0); }
-    else if (!u && S.user) { S.user = null; S.children = []; S.cur = null; renderAuth(); }
+    else if (!u && S.user) { S.user = null; S.children = []; S.cur = null; S.chat = { open: false, msgs: [], unread: 0 }; renderChat(); renderAuth(); }
     else if (!u && !S.user) { renderAuth(); }
   });
 })();

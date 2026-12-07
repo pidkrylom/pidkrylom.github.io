@@ -89,4 +89,8 @@ object Api {
         rpc("child_pin_grant", JSONObject().put("p_token", token).put("p_kind", kind)
             .put("p_package", pkg ?: JSONObject.NULL).put("p_label", label)
             .put("p_minutes", minutes ?: JSONObject.NULL).put("p_pin", pin))
+
+    /** Дитина натиснула «Виконав(ла)» на завданні */
+    fun taskDone(token: String, id: Long): JSONObject =
+        rpc("child_task_done", JSONObject().put("p_token", token).put("p_id", id))
 }

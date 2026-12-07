@@ -1,0 +1,303 @@
+/* Під Крилом — панель працівників. Усі права перевіряє база (функції staff_*), а не ця сторінка. */
+(function () {
+  "use strict";
+
+  var CFG = window.PK_CONFIG || {};
+  var root = document.getElementById("root");
+  var who = document.getElementById("who");
+  var toastEl = document.getElementById("toast");
+  if (!window.supabase) { root.innerHTML = '<div class="wrap warn" style="margin-top:40px">Немає інтернету.</div>'; return; }
+  var sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+  var S = { user: null, me: null, tab: "home", data: {}, chat: null, mfa: null, busy: false };
+  var TABS = {
+    owner: [["home", "Головна"], ["sales", "Продажі"], ["promos", "Промокоди"], ["chats", "Чати"], ["find", "Пошук батьків"], ["staff", "Працівники"], ["audit", "Журнал дій"]],
+    sales: [["home", "Головна"], ["sales", "Продажі"], ["promos", "Промокоди"]],
+    support: [["home", "Головна"], ["chats", "Чати"], ["find", "Пошук батьків"]]
+  };
+  var ROLE = { owner: "Власник", sales: "Продажі", support: "Підтримка" };
+  var TIER = { premium: "Преміум", plus: "Преміум+", free: "Безкоштовний" };
+  var SALE = { created: "Створено", delivered: "Передано покупцю", confirmed: "Покупець отримав", not_received: "Не отримав!" };
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  var tt; function toast(m) { toastEl.innerHTML = '<div class="toast" role="status">' + esc(m) + "</div>"; clearTimeout(tt); tt = setTimeout(function () { toastEl.innerHTML = ""; }, 3500); }
+  function dt(s) { return s ? new Date(s).toLocaleString("uk-UA", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"; }
+  function money(n) { return (n || 0).toLocaleString("uk-UA") + " грн"; }
+  async function rpc(fn, args) {
+    var r = await sb.rpc(fn, args || {});
+    if (r.error) { toast(/access denied/i.test(r.error.message) ? "Немає доступу" : "Помилка: " + r.error.message); throw r.error; }
+    return r.data;
+  }
+
+  // ---------- Автовихід через 30 хвилин без дій ----------
+  var idleAt = Date.now();
+  ["click", "keydown", "mousemove", "touchstart"].forEach(function (e) { document.addEventListener(e, function () { idleAt = Date.now(); }, { passive: true }); });
+  setInterval(function () {
+    if (S.user && Date.now() - idleAt > 30 * 60 * 1000) { sb.auth.signOut(); toast("Вихід через 30 хвилин без дій"); }
+  }, 30000);
+
+  // ---------- Вхід ----------
+  function renderLogin(msg) {
+    who.innerHTML = "";
+    root.innerHTML = '<main style="padding:56px 20px;display:flex;justify-content:center"><form class="card stack fade-in" id="login" style="width:100%;max-width:420px;padding:32px">' +
+      '<h1 style="font-size:24px;font-weight:800">Вхід для працівників</h1>' +
+      '<p class="muted" style="margin:0;font-size:14px">Лише для працівників «Під Крилом». Після пароля потрібен код з Google Authenticator.</p>' +
+      '<div><label for="em">Робочий email</label><input class="field" id="em" type="email" required autocomplete="username"></div>' +
+      '<div><label for="pw">Пароль</label><input class="field" id="pw" type="password" required autocomplete="current-password"></div>' +
+      '<button class="btn primary big" type="submit">Увійти</button>' + (msg ? '<div class="warn">' + esc(msg) + "</div>" : "") + "</form></main>";
+  }
+
+  async function afterLogin() {
+    var me = (await sb.rpc("staff_me")).data;
+    if (!me) { renderLogin("Цей акаунт не має доступу до панелі. Зверніться до власника."); await sb.auth.signOut(); return; }
+    S.me = me;
+    if (!me.aal2) return renderMfa();
+    S.tab = "home";
+    render();
+  }
+
+  // ---------- Двоетапна перевірка (обов'язкова) ----------
+  async function renderMfa() {
+    who.innerHTML = '<button class="btn small" data-act="logout">Вийти</button>';
+    var f = await sb.auth.mfa.listFactors();
+    var verified = (f.data && f.data.totp || []).filter(function (x) { return x.status === "verified"; })[0];
+    if (verified) {
+      S.mfa = { factorId: verified.id, enroll: false };
+      root.innerHTML = '<main style="padding:56px 20px;display:flex;justify-content:center"><form class="card stack fade-in" id="mfa" style="width:100%;max-width:420px;padding:32px">' +
+        '<h1 style="font-size:24px;font-weight:800">Код з Google Authenticator</h1><p class="muted" style="margin:0">Відкрийте застосунок і введіть 6 цифр для «Під Крилом».</p>' +
+        '<input class="field code-in" id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required aria-label="Код">' +
+        '<button class="btn primary big" type="submit">Підтвердити</button></form></main>';
+    } else {
+      // Прибрати недороблені спроби й почати налаштування
+      (f.data && f.data.all || []).filter(function (x) { return x.status !== "verified"; }).forEach(function (x) { sb.auth.mfa.unenroll({ factorId: x.id }); });
+      var e = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Під Крилом " + Date.now() });
+      if (e.error) { root.innerHTML = '<div class="wrap warn" style="margin-top:40px">Не вдалося увімкнути 2FA: ' + esc(e.error.message) + "</div>"; return; }
+      S.mfa = { factorId: e.data.id, enroll: true };
+      root.innerHTML = '<main style="padding:40px 20px;display:flex;justify-content:center"><form class="card stack fade-in" id="mfa" style="width:100%;max-width:460px;padding:32px">' +
+        '<h1 style="font-size:24px;font-weight:800">Увімкніть двоетапну перевірку</h1>' +
+        '<ol style="margin:0;padding-left:20px;line-height:1.7"><li>Встановіть <b>Google Authenticator</b> на телефон.</li><li>Натисніть «+» → «Сканувати QR-код» і наведіть на код нижче.</li><li>Введіть 6 цифр, які покаже застосунок.</li></ol>' +
+        '<img class="qr" alt="QR-код для Google Authenticator" src="' + esc(e.data.totp.qr_code) + '" style="align-self:center">' +
+        '<details><summary class="muted" style="cursor:pointer">Не сканується? Ключ для ручного введення</summary><code style="word-break:break-all">' + esc(e.data.totp.secret) + "</code></details>" +
+        '<input class="field code-in" id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required aria-label="Код">' +
+        '<button class="btn primary big" type="submit">Увімкнути</button></form></main>';
+    }
+    var i = document.getElementById("mfa-code"); if (i) i.focus();
+  }
+
+  // ---------- Панель ----------
+  function render() {
+    var tabs = TABS[S.me.role] || [];
+    who.innerHTML = '<span class="muted" style="font-size:14px">' + esc(S.me.name || S.me.email) + " · " + ROLE[S.me.role] + '</span><button class="btn small" data-act="logout">Вийти</button>';
+    root.innerHTML = '<main class="wrap stack" style="padding-top:24px;padding-bottom:56px"><nav class="adm-tabs" aria-label="Розділи">' +
+      tabs.map(function (t) { return '<button data-act="tab" data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }).join("") +
+      '</nav><section id="pane" class="stack fade-in"><p class="muted">Завантаження…</p></section></main>';
+    loadTab();
+  }
+
+  async function loadTab() {
+    var pane = document.getElementById("pane");
+    try {
+      if (S.tab === "home") pane.innerHTML = homeHtml(await rpc("staff_stats"));
+      if (S.tab === "sales") pane.innerHTML = salesHtml(await rpc("staff_list_sales", { p_limit: 200 }));
+      if (S.tab === "promos") pane.innerHTML = promosHtml(await rpc("staff_list_promos"));
+      if (S.tab === "chats") { S.data.threads = await rpc("staff_threads"); pane.innerHTML = chatsHtml(); if (S.chat) openChat(S.chat, true); }
+      if (S.tab === "find") pane.innerHTML = findHtml();
+      if (S.tab === "staff") pane.innerHTML = staffHtml(await rpc("staff_list"));
+      if (S.tab === "audit") pane.innerHTML = auditHtml(await rpc("staff_audit_log", { p_limit: 300 }));
+    } catch (e) { pane.innerHTML = '<div class="warn">Не вдалося завантажити. Можливо, сесія закінчилась — увійдіть знову.</div>'; }
+  }
+
+  function homeHtml(st) {
+    var h = '<div class="grid2">' +
+      [["Батьків", st.parents], ["Дітей під'єднано", st.children], ["Преміум", st.premium], ["Преміум+", st.plus], ["Нових за тиждень", st.new_week], ["Відкритих чатів", st.open_chats + (st.flagged_chats ? " (" + st.flagged_chats + " термінових)" : "")]]
+        .map(function (x) { return '<div class="card st">' + x[0] + "<b>" + esc(x[1]) + "</b></div>"; }).join("") + "</div>";
+    if (st.revenue) {
+      var r = st.revenue;
+      h += '<h2 style="font-size:20px;font-weight:800;margin-top:8px">' + (S.me.role === "owner" ? "Заробіток" : "Мої продажі") + '</h2><div class="grid2">' +
+        '<div class="card st">Усього<b>' + money(r.total) + '</b></div><div class="card st">Цього місяця<b>' + money(r.this_month) + "</b></div>" +
+        '<div class="card st">Підтверджено покупцями<b>' + money(r.confirmed) + '</b></div><div class="card st">Проблемних продажів<b style="color:' + (r.problems ? "#B42318" : "#121A2B") + '">' + r.problems + "</b></div></div>";
+      if (r.by_month && r.by_month.length) h += '<div class="card"><b>По місяцях</b><div class="tbl"><table class="t"><tr><th>Місяць</th><th>Сума</th></tr>' + r.by_month.map(function (m) { return "<tr><td>" + esc(m.month) + "</td><td>" + money(m.sum) + "</td></tr>"; }).join("") + "</table></div></div>";
+      if (r.by_seller && r.by_seller.length) h += '<div class="card"><b>По працівниках</b><div class="tbl"><table class="t"><tr><th>Продавець</th><th>Продажів</th><th>Сума</th></tr>' + r.by_seller.map(function (m) { return "<tr><td>" + esc(m.seller) + "</td><td>" + m.count + "</td><td>" + money(m.sum) + "</td></tr>"; }).join("") + "</table></div></div>";
+    }
+    return h;
+  }
+
+  function salesHtml(list) {
+    var h = '<form class="card stack" id="sale-form"><h2 style="font-size:20px;font-weight:800">Новий продаж</h2>' +
+      '<p class="muted" style="margin:0;font-size:14px">Після оплати створіть промокод для покупця, передайте його і натисніть «Передав покупцю». Покупець у кабінеті підтвердить, чи отримав доступ.</p>' +
+      '<div class="row"><div style="flex:2 1 240px"><label for="s-email">Email покупця (як у кабінеті)</label><input class="field" id="s-email" type="email" required></div>' +
+      '<div style="flex:1 1 150px"><label for="s-tier">Тариф</label><select class="field" id="s-tier"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div>' +
+      '<div style="flex:1 1 150px"><label for="s-months">Термін</label><select class="field" id="s-months"><option value="1">1 місяць</option><option value="12">1 рік</option></select></div></div>' +
+      '<div class="muted" id="s-price" style="font-size:14px">Ціна: 99 грн</div><button class="btn primary" type="submit" style="align-self:flex-start">Створити промокод</button><div id="s-result"></div></form>';
+    h += '<div class="card"><h2 style="font-size:20px;font-weight:800;margin-bottom:8px">Продажі</h2><div class="tbl"><table class="t"><tr><th>№</th><th>Покупець</th><th>Тариф</th><th>Ціна</th><th>Код</th><th>Статус</th><th>Продавець</th><th></th></tr>' +
+      list.map(function (s) {
+        return "<tr><td>" + s.id + "</td><td>" + esc(s.buyer_email) + "</td><td>" + TIER[s.tier] + " · " + (s.months === 12 ? "рік" : "місяць") + "</td><td>" + money(s.price_uah) + '</td><td class="mono">' + esc(s.promo_code) + (s.used ? " ✓" : "") + "</td>" +
+          '<td style="color:' + (s.status === "not_received" ? "#B42318" : s.status === "confirmed" ? "#1E7B4F" : "#121A2B") + ';font-weight:600">' + SALE[s.status] + (s.reason ? '<div class="muted" style="font-weight:400">' + esc(s.reason) + "</div>" : "") + "</td>" +
+          "<td>" + esc(s.seller_email || "—") + '<div class="muted">' + dt(s.created_at) + "</div></td><td>" + (s.status === "created" ? '<button class="btn small" data-act="deliver" data-id="' + s.id + '">Передав покупцю</button>' : "") + "</td></tr>";
+      }).join("") + "</table></div>" + (list.length ? "" : '<p class="muted">Продажів ще немає.</p>') + "</div>";
+    return h;
+  }
+
+  function promosHtml(list) {
+    return '<form class="card stack" id="promo-form"><h2 style="font-size:20px;font-weight:800">Новий промокод</h2>' +
+      '<p class="muted" style="margin:0;font-size:14px">Для акцій і подарунків. Для продажу конкретному покупцю краще використовувати «Продажі» — так видно, чи він отримав доступ.</p>' +
+      '<div class="row"><div style="flex:2 1 200px"><label for="p-code">Код (A–Z, 0–9, -)</label><input class="field mono" id="p-code" required pattern="[A-Za-z0-9-]{4,30}" style="text-transform:uppercase"></div>' +
+      '<div style="flex:1 1 110px"><label for="p-days">Днів</label><input class="field" id="p-days" type="number" min="1" max="730" value="30" required></div>' +
+      '<div style="flex:1 1 110px"><label for="p-uses">Скільки людей</label><input class="field" id="p-uses" type="number" min="1" max="10000" value="1" required></div>' +
+      '<div style="flex:1 1 150px"><label for="p-tier">Тариф</label><select class="field" id="p-tier"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div></div>' +
+      '<div><label for="p-note">Примітка</label><input class="field" id="p-note" maxlength="200"></div><button class="btn primary" type="submit" style="align-self:flex-start">Створити</button></form>' +
+      '<div class="card"><div class="tbl"><table class="t"><tr><th>Код</th><th>Тариф</th><th>Днів</th><th>Використано</th><th>Примітка</th><th>Створено</th></tr>' +
+      list.map(function (p) { return '<tr><td class="mono">' + esc(p.code) + "</td><td>" + TIER[p.tier] + "</td><td>" + p.days + "</td><td>" + p.used + " / " + p.max_uses + "</td><td>" + esc(p.note || "") + "</td><td>" + dt(p.created_at) + "</td></tr>"; }).join("") + "</table></div></div>";
+  }
+
+  function chatsHtml() {
+    var list = S.data.threads || [];
+    return '<div class="card"><div class="chat"><div class="chat-list" role="list">' +
+      (list.length ? list.map(function (t) {
+        return '<button role="listitem" data-act="open-chat" data-id="' + t.parent_id + '" class="' + (S.chat === t.parent_id ? "on" : "") + '">' +
+          '<b>' + esc(t.name || t.email) + "</b>" + (t.flagged ? ' <span class="pill red">Терміново</span>' : "") + (t.staff_unread ? '<span class="badge">' + t.staff_unread + "</span>" : "") +
+          '<div class="muted" style="font-size:13px">' + esc(t.email) + " · " + (t.status === "open" ? "відкрито" : "закрито") + '</div><div class="muted" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(t.last || "") + "</div></button>";
+      }).join("") : '<p class="muted">Повідомлень ще немає.</p>') +
+      '</div><div class="chat-box" id="chat-box"><p class="muted">Оберіть розмову зліва.</p></div></div></div>';
+  }
+
+  async function openChat(parent, keepScroll) {
+    S.chat = parent;
+    var box = document.getElementById("chat-box");
+    if (!box) return;
+    var msgs = await rpc("staff_thread_messages", { p_parent: parent });
+    var t = (S.data.threads || []).filter(function (x) { return x.parent_id === parent; })[0] || {};
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(t.name || "") + " · " + esc(t.email || "") + '</b><button class="btn small" data-act="close-chat">Закрити розмову</button></div>' +
+      '<div class="msgs" id="msgs">' + msgs.map(function (m) {
+        return '<div class="msg ' + (m.system ? "sys" : m.from_staff ? "me" : "them") + '">' + esc(m.body) + "<small>" + (m.from_staff ? esc(m.staff_name || "Підтримка") + " · " : "") + dt(m.created_at) + "</small></div>";
+      }).join("") + "</div>" +
+      '<form class="row" id="reply-form" style="flex-wrap:nowrap;gap:8px"><label for="reply" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Відповідь</label><textarea class="field" id="reply" rows="2" style="height:auto;padding:10px 14px;flex:1 1 auto;min-width:0" placeholder="Відповідь батькам…" required></textarea><button class="btn primary" type="submit">Надіслати</button></form>';
+    var m = document.getElementById("msgs"); m.scrollTop = m.scrollHeight;
+    document.querySelectorAll(".chat-list button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-id") === parent); });
+  }
+  setInterval(async function () {
+    if (!S.me || !S.me.aal2 || S.tab !== "chats" || document.activeElement && document.activeElement.id === "reply") return;
+    try { S.data.threads = await rpc("staff_threads"); var pane = document.getElementById("pane"); if (pane) { pane.innerHTML = chatsHtml(); if (S.chat) openChat(S.chat); } } catch (e) {}
+  }, 8000);
+
+  function findHtml() {
+    return '<form class="card row" id="find-form" style="gap:10px"><div style="flex:1 1 260px"><label for="f-email">Email батька</label><input class="field" id="f-email" type="email" required></div><button class="btn primary" type="submit" style="align-self:flex-end">Знайти</button></form><div id="found"></div>';
+  }
+
+  function foundHtml(p) {
+    var h = '<div class="card stack"><h2 style="font-size:20px;font-weight:800">' + esc(p.name || "Без імені") + " · " + esc(p.email) + "</h2>" +
+      '<div class="muted">' + (p.role === "mom" ? "Мама" : "Тато") + " · зареєстровано " + dt(p.created_at) + "</div>" +
+      "<div><b>Тариф:</b> " + TIER[p.tier] + (p.premium_until ? " (до " + dt(p.premium_until) + ")" : "") + "</div>" +
+      "<div><b>Доступ підтримки:</b> " + (p.support_access ? '<span style="color:#1E7B4F;font-weight:600">дозволено до ' + dt(p.support_until) + "</span>" : "не надано (попросіть батьків натиснути «Дати доступ підтримці» в кабінеті)") + "</div>" +
+      '<div class="tbl"><table class="t"><tr><th>Дитина</th><th>Телефон</th><th>Був на зв\'язку</th><th>Захист</th><th>Батарея</th></tr>' +
+      (p.children || []).map(function (c) { return "<tr><td>" + esc(c.name) + "</td><td>" + esc(c.device || "") + "</td><td>" + dt(c.last_seen) + "</td><td>" + (c.protection_ok ? "працює" : '<span style="color:#B42318">вимкнено</span>') + "</td><td>" + (c.battery != null ? c.battery + "%" : "—") + "</td></tr>"; }).join("") + "</table></div>";
+    if (p.support_access) h += '<button class="btn" style="align-self:flex-start" data-act="child-details" data-id="' + p.id + '">Показати налаштування дітей</button><div id="child-details"></div>';
+    h += '<form class="row" id="extend-form" data-id="' + p.id + '" style="gap:8px;align-items:flex-end"><div><label for="x-days">Продовжити на днів</label><input class="field" id="x-days" type="number" min="1" max="' + (S.me.role === "owner" ? 730 : 30) + '" value="7" style="width:120px"></div>' +
+      '<div><label for="x-tier">Тариф</label><select class="field" id="x-tier" style="width:150px"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div><button class="btn" type="submit">Продовжити</button></form>' +
+      (S.me.role !== "owner" ? '<p class="muted" style="margin:0;font-size:13px">Підтримка може продовжити максимум на 30 днів. Кожна дія записується в журнал.</p>' : "") + "</div>";
+    return h;
+  }
+
+  function staffHtml(list) {
+    return '<form class="card stack" id="staff-form"><h2 style="font-size:20px;font-weight:800">Додати працівника</h2>' +
+      '<p class="muted" style="margin:0;font-size:14px">Спершу працівник реєструється на сайті (кабінет батьків) своєю робочою поштою. Потім ви додаєте його тут. При першому вході в панель він налаштує Google Authenticator.</p>' +
+      '<div class="row"><div style="flex:2 1 220px"><label for="a-email">Email</label><input class="field" id="a-email" type="email" required></div><div style="flex:1 1 160px"><label for="a-name">Ім\'я</label><input class="field" id="a-name" maxlength="60" required></div>' +
+      '<div style="flex:1 1 150px"><label for="a-role">Роль</label><select class="field" id="a-role"><option value="sales">Продажі</option><option value="support">Підтримка</option></select></div></div>' +
+      '<button class="btn primary" type="submit" style="align-self:flex-start">Додати</button></form>' +
+      '<div class="card"><div class="tbl"><table class="t"><tr><th>Ім\'я</th><th>Email</th><th>Роль</th><th>Статус</th><th></th></tr>' +
+      list.map(function (s) {
+        return "<tr><td>" + esc(s.name) + "</td><td>" + esc(s.email) + "</td><td>" + ROLE[s.role] + "</td><td>" + (s.active ? "активний" : '<span style="color:#B42318">вимкнено</span>') + "</td><td>" +
+          (s.role !== "owner" ? '<button class="btn small" data-act="staff-toggle" data-id="' + s.user_id + '" data-on="' + (s.active ? "0" : "1") + '">' + (s.active ? "Вимкнути доступ" : "Увімкнути") + "</button>" : "") + "</td></tr>";
+      }).join("") + "</table></div></div>";
+  }
+
+  var ACT = { create_sale: "Створив продаж", sale_delivered: "Передав промокод", create_promo: "Створив промокод", chat_reply: "Відповів у чаті", chat_close: "Закрив чат",
+    find_parent: "Шукав батька", view_child_settings: "Переглянув налаштування дітей", extend_premium: "Продовжив Преміум", staff_add: "Додав працівника",
+    staff_enable: "Увімкнув працівника", staff_disable: "Вимкнув працівника" };
+  function auditHtml(list) {
+    return '<div class="card"><h2 style="font-size:20px;font-weight:800;margin-bottom:8px">Журнал дій</h2><p class="muted" style="margin:0 0 8px;font-size:14px">Записи не можна змінити чи видалити.</p><div class="tbl"><table class="t"><tr><th>Коли</th><th>Хто</th><th>Що</th><th>Деталі</th></tr>' +
+      list.map(function (a) { return "<tr><td>" + dt(a.created_at) + "</td><td>" + esc(a.staff_email || "—") + "</td><td>" + esc(ACT[a.action] || a.action) + '</td><td class="mono" style="font-size:12px">' + esc(JSON.stringify(a.details)) + "</td></tr>"; }).join("") + "</table></div></div>";
+  }
+
+  // ---------- Дії ----------
+  document.addEventListener("click", async function (e) {
+    var el = e.target.closest("[data-act]"); if (!el) return;
+    var a = el.getAttribute("data-act");
+    try {
+      if (a === "logout") { await sb.auth.signOut(); }
+      if (a === "tab") { S.tab = el.getAttribute("data-tab"); render(); }
+      if (a === "deliver") { await rpc("staff_mark_delivered", { p_id: +el.getAttribute("data-id") }); toast("Позначено. Покупець побачить у кабінеті питання «Чи отримали доступ?»"); loadTab(); }
+      if (a === "open-chat") { openChat(el.getAttribute("data-id")); }
+      if (a === "close-chat") { await rpc("staff_close_thread", { p_parent: S.chat }); toast("Розмову закрито"); S.data.threads = await rpc("staff_threads"); document.getElementById("pane").innerHTML = chatsHtml(); }
+      if (a === "child-details") {
+        var d = await rpc("staff_child_details", { p_parent: el.getAttribute("data-id") });
+        var box = document.getElementById("child-details");
+        if (d.error) { box.innerHTML = '<div class="warn">Батьки не надали доступ або він закінчився.</div>'; return; }
+        box.innerHTML = '<div class="tbl"><table class="t"><tr><th>Дитина</th><th>Ліміт/день</th><th>Ніч</th><th>Школа</th><th>Нові додатки</th><th>Заблоковано</th><th>З лімітом</th><th>Сайтів</th><th>Захист</th></tr>' +
+          d.map(function (c) { return "<tr><td>" + esc(c.name) + "</td><td>" + (c.weekly_limits ? "по днях" : (c.daily_limit_min ? c.daily_limit_min + " хв" : "—")) + "</td><td>" + (c.night_enabled ? esc(c.night) : "—") + "</td><td>" + (c.school_enabled ? esc(c.school) : "—") + "</td><td>" + (c.approve_installs ? "з дозволу" : "вільно") + "</td><td>" + c.blocked_apps + "</td><td>" + c.limited_apps + "</td><td>" + c.sites + "</td><td>" + (c.protection_ok ? "так" : "ні") + "</td></tr>"; }).join("") + "</table></div>";
+      }
+      if (a === "staff-toggle") { await rpc("staff_set_active", { p_user: el.getAttribute("data-id"), p_active: el.getAttribute("data-on") === "1" }); toast("Збережено"); loadTab(); }
+    } catch (err) {}
+  });
+
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "s-tier" || e.target.id === "s-months") {
+      var tier = document.getElementById("s-tier").value, m = +document.getElementById("s-months").value;
+      var p = tier === "plus" ? (m === 12 ? 1199 : 149) : (m === 12 ? 799 : 99);
+      document.getElementById("s-price").textContent = "Ціна: " + p + " грн";
+    }
+  });
+
+  document.addEventListener("submit", async function (e) {
+    var f = e.target; e.preventDefault();
+    try {
+      if (f.id === "login") {
+        var r = await sb.auth.signInWithPassword({ email: document.getElementById("em").value.trim(), password: document.getElementById("pw").value });
+        if (r.error) renderLogin("Неправильний email або пароль.");
+      }
+      if (f.id === "mfa") {
+        var code = document.getElementById("mfa-code").value.replace(/\D/g, "");
+        var v = await sb.auth.mfa.challengeAndVerify({ factorId: S.mfa.factorId, code: code });
+        if (v.error) { toast("Неправильний код. Спробуйте ще раз."); return; }
+        await sb.auth.refreshSession();
+        await afterLogin();
+      }
+      if (f.id === "sale-form") {
+        var res = await rpc("staff_create_sale", { p_email: document.getElementById("s-email").value, p_tier: document.getElementById("s-tier").value, p_months: +document.getElementById("s-months").value });
+        if (res.error) { toast(res.error === "bad_email" ? "Перевірте email" : "Помилка"); return; }
+        document.getElementById("s-result").innerHTML = '<div class="warn"><b>Промокод: <span class="mono" style="font-size:20px">' + esc(res.code) + "</span></b> (" + res.price + ' грн)<br>Надішліть його покупцю, а потім натисніть «Передав покупцю» в таблиці нижче.</div>';
+        var t = await rpc("staff_list_sales", { p_limit: 200 }); var keep = document.getElementById("s-result").innerHTML;
+        document.getElementById("pane").innerHTML = salesHtml(t); document.getElementById("s-result").innerHTML = keep;
+      }
+      if (f.id === "promo-form") {
+        var pr = await rpc("staff_create_promo", { p_code: document.getElementById("p-code").value, p_days: +document.getElementById("p-days").value, p_max_uses: +document.getElementById("p-uses").value, p_tier: document.getElementById("p-tier").value, p_note: document.getElementById("p-note").value });
+        if (pr.error) { toast({ exists: "Такий код уже є", bad_code: "Код: 4–30 символів A–Z, 0–9, -", bad_numbers: "Перевірте дні й кількість" }[pr.error] || "Помилка"); return; }
+        toast("Промокод " + pr.code + " створено"); loadTab();
+      }
+      if (f.id === "reply-form") {
+        var body = document.getElementById("reply").value.trim(); if (!body) return;
+        await rpc("staff_reply", { p_parent: S.chat, p_body: body }); openChat(S.chat);
+      }
+      if (f.id === "find-form") {
+        var p = await rpc("staff_find_parent", { p_email: document.getElementById("f-email").value });
+        document.getElementById("found").innerHTML = p.error ? '<div class="warn">Батька з такою поштою не знайдено.</div>' : foundHtml(p);
+      }
+      if (f.id === "extend-form") {
+        var x = await rpc("staff_extend_premium", { p_parent: f.getAttribute("data-id"), p_days: +document.getElementById("x-days").value, p_tier: document.getElementById("x-tier").value });
+        if (x.error) { toast(x.error === "too_many_days" ? "Забагато днів для вашої ролі" : "Помилка"); return; }
+        toast("Продовжено до " + new Date(x.premium_until).toLocaleDateString("uk-UA"));
+      }
+      if (f.id === "staff-form") {
+        var s = await rpc("staff_add", { p_email: document.getElementById("a-email").value, p_role: document.getElementById("a-role").value, p_name: document.getElementById("a-name").value });
+        if (s.error) { toast(s.error === "no_account" ? "Спершу працівник має зареєструватися на сайті цією поштою" : "Помилка"); return; }
+        toast("Працівника додано"); loadTab();
+      }
+    } catch (err) {}
+  });
+
+  sb.auth.onAuthStateChange(function (ev, session) {
+    var u = session ? session.user : null;
+    if (u && (!S.user || S.user.id !== u.id)) { S.user = u; setTimeout(afterLogin, 0); }
+    else if (!u) { S.user = null; S.me = null; renderLogin(); }
+  });
+})();
