@@ -41,13 +41,39 @@
     who.innerHTML = "";
     root.innerHTML = '<main style="padding:56px 20px;display:flex;justify-content:center"><form class="card stack fade-in" id="login" style="width:100%;max-width:420px;padding:32px">' +
       '<h1 style="font-size:24px;font-weight:800">Вхід для працівників</h1>' +
-      '<p class="muted" style="margin:0;font-size:14px">Лише для працівників «Під Крилом». Пароль той самий, що й у кабінеті на сайті.</p>' +
+      '<p class="muted" style="margin:0;font-size:14px">Лише для працівників «Під Крилом». Пароль той самий, що й у кабінеті на сайті. Новий працівник вводить у поле «Пароль» одноразовий код від власника.</p>' +
       '<div><label for="em">Робочий email</label><input class="field" id="em" type="email" required autocomplete="username"></div>' +
-      '<div><label for="pw">Пароль</label><input class="field" id="pw" type="password" required autocomplete="current-password"></div>' +
+      '<div><label for="pw">Пароль або одноразовий код</label><input class="field" id="pw" type="password" required autocomplete="current-password"></div>' +
       '<button class="btn primary big" type="submit">Увійти</button>' + (msg ? '<div class="warn">' + esc(msg) + "</div>" : "") + "</form></main>";
   }
 
+  /** Одноразовий код прийнято — створюємо пароль (або входимо в існуючий акаунт) */
+  function renderCreatePassword() {
+    var inv = S.invite, role = ROLE[inv.role] || inv.role;
+    var body = inv.exists
+      ? '<form class="stack" id="login-existing"><p style="margin:0">Цей email уже має акаунт на сайті. Введіть свій пароль від кабінету, і роль «' + role + '» додасться до нього.</p>' +
+        '<div><label for="op">Ваш пароль</label><input class="field" id="op" type="password" required autocomplete="current-password"></div><button class="btn primary big" type="submit">Увійти й отримати доступ</button></form>'
+      : '<form class="stack" id="create-pass"><div><label for="np1">Новий пароль</label><input class="field" id="np1" type="password" minlength="10" required autocomplete="new-password"></div>' +
+        '<div><label for="np2">Повторіть пароль</label><input class="field" id="np2" type="password" minlength="10" required autocomplete="new-password"></div>' +
+        '<p class="muted" style="margin:0;font-size:13px">Щонайменше 10 символів. Не використовуйте пароль від інших сайтів.</p><button class="btn primary big" type="submit">Створити пароль і увійти</button></form>';
+    root.innerHTML = '<main style="padding:56px 20px;display:flex;justify-content:center"><div class="card stack fade-in" style="width:100%;max-width:440px;padding:32px">' +
+      '<span class="pill green" style="align-self:flex-start">Одноразовий код прийнято</span>' +
+      '<h1 style="font-size:24px;font-weight:800">Вітаємо' + (inv.name ? ", " + esc(inv.name) : "") + "!</h1>" +
+      '<p class="muted" style="margin:0">Ваша роль: <b style="color:#121A2B">' + role + "</b> · " + esc(inv.email) + "</p>" + body +
+      '<button class="btn" style="border:none" data-act="back-login">Назад</button></div></main>';
+  }
+
+  async function redeemInvite(code) {
+    var rr = (await sb.rpc("staff_invite_redeem", { p_code: code })).data || {};
+    S.invite = null; S.pendingInvite = null;
+    if (!rr.ok) { toast("Код уже використано або він закінчився"); return; }
+    toast("Готово! Доступ надано");
+    await afterLogin();
+  }
+
   async function afterLogin() {
+    if (S.pendingInvite) { var pc = S.pendingInvite; S.pendingInvite = null; await sb.rpc("staff_invite_redeem", { p_code: pc }); }
+    if (S.invite) return;
     var me = (await sb.rpc("staff_me")).data;
     if (!me) { renderLogin("Цей акаунт не має доступу до панелі. Зверніться до власника."); await sb.auth.signOut(); return; }
     S.me = me;
@@ -106,6 +132,15 @@
     } catch (e) { pane.innerHTML = '<div class="warn">Не вдалося завантажити. Можливо, сесія закінчилась — увійдіть знову.</div>'; }
   }
 
+  /** Красивий вибір замість випадного списку: кнопки + приховане поле з тим самим id */
+  function choice(id, label, opts, value) {
+    return '<div style="flex:1 1 200px"><span style="font-size:14px;font-weight:600;display:block;margin-bottom:6px" id="' + id + '-l">' + label + '</span>' +
+      '<div class="choice" role="radiogroup" aria-labelledby="' + id + '-l">' + opts.map(function (o) {
+        var on = String(o[0]) === String(value);
+        return '<button type="button" role="radio" aria-checked="' + on + '" class="' + (on ? "on" : "") + '" data-act="pick" data-for="' + id + '" data-v="' + o[0] + '">' + o[1] + (o[2] ? "<small>" + o[2] + "</small>" : "") + "</button>";
+      }).join("") + '</div><input type="hidden" id="' + id + '" value="' + value + '"></div>';
+  }
+
   function homeHtml(st) {
     var h = '<div class="grid2">' +
       [["Батьків", st.parents], ["Дітей під'єднано", st.children], ["Преміум", st.premium], ["Преміум+", st.plus], ["Нових за тиждень", st.new_week], ["Відкритих чатів", st.open_chats + (st.flagged_chats ? " (" + st.flagged_chats + " термінових)" : "")]]
@@ -125,8 +160,8 @@
     var h = '<form class="card stack" id="sale-form"><h2 style="font-size:20px;font-weight:800">Новий продаж</h2>' +
       '<p class="muted" style="margin:0;font-size:14px">Після оплати створіть промокод для покупця, передайте його і натисніть «Передав покупцю». Покупець у кабінеті підтвердить, чи отримав доступ.</p>' +
       '<div class="row"><div style="flex:2 1 240px"><label for="s-email">Email покупця (як у кабінеті)</label><input class="field" id="s-email" type="email" required></div>' +
-      '<div style="flex:1 1 150px"><label for="s-tier">Тариф</label><select class="field" id="s-tier"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div>' +
-      '<div style="flex:1 1 150px"><label for="s-months">Термін</label><select class="field" id="s-months"><option value="1">1 місяць</option><option value="12">1 рік</option></select></div></div>' +
+      '</div><div class="row" style="align-items:flex-start">' + choice("s-tier", "Тариф", [["premium", "Преміум", "до 5 дітей"], ["plus", "Преміум+", "до 10 дітей, завдання"]], "premium") +
+      choice("s-months", "Термін", [["1", "1 місяць"], ["12", "1 рік", "вигідніше"]], "1") + "</div>" +
       '<div class="muted" id="s-price" style="font-size:14px">Ціна: 99 грн</div><button class="btn primary" type="submit" style="align-self:flex-start">Створити промокод</button><div id="s-result"></div></form>';
     h += '<div class="card"><h2 style="font-size:20px;font-weight:800;margin-bottom:8px">Продажі</h2><div class="tbl"><table class="t"><tr><th>№</th><th>Покупець</th><th>Тариф</th><th>Ціна</th><th>Код</th><th>Статус</th><th>Продавець</th><th></th></tr>' +
       list.map(function (s) {
@@ -143,7 +178,7 @@
       '<div class="row"><div style="flex:2 1 200px"><label for="p-code">Код (A–Z, 0–9, -)</label><input class="field mono" id="p-code" required pattern="[A-Za-z0-9-]{4,30}" style="text-transform:uppercase"></div>' +
       '<div style="flex:1 1 110px"><label for="p-days">Днів</label><input class="field" id="p-days" type="number" min="1" max="730" value="30" required></div>' +
       '<div style="flex:1 1 110px"><label for="p-uses">Скільки людей</label><input class="field" id="p-uses" type="number" min="1" max="10000" value="1" required></div>' +
-      '<div style="flex:1 1 150px"><label for="p-tier">Тариф</label><select class="field" id="p-tier"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div></div>' +
+      "</div>" + choice("p-tier", "Тариф", [["premium", "Преміум"], ["plus", "Преміум+"]], "premium") +
       '<div><label for="p-note">Примітка</label><input class="field" id="p-note" maxlength="200"></div><button class="btn primary" type="submit" style="align-self:flex-start">Створити</button></form>' +
       '<div class="card"><div class="tbl"><table class="t"><tr><th>Код</th><th>Тариф</th><th>Днів</th><th>Використано</th><th>Примітка</th><th>Створено</th></tr>' +
       list.map(function (p) { return '<tr><td class="mono">' + esc(p.code) + "</td><td>" + TIER[p.tier] + "</td><td>" + p.days + "</td><td>" + p.used + " / " + p.max_uses + "</td><td>" + esc(p.note || "") + "</td><td>" + dt(p.created_at) + "</td></tr>"; }).join("") + "</table></div></div>";
@@ -192,7 +227,7 @@
       (p.children || []).map(function (c) { return "<tr><td>" + esc(c.name) + "</td><td>" + esc(c.device || "") + "</td><td>" + dt(c.last_seen) + "</td><td>" + (c.protection_ok ? "працює" : '<span style="color:#B42318">вимкнено</span>') + "</td><td>" + (c.battery != null ? c.battery + "%" : "—") + "</td></tr>"; }).join("") + "</table></div>";
     if (p.support_access) h += '<button class="btn" style="align-self:flex-start" data-act="child-details" data-id="' + p.id + '">Показати налаштування дітей</button><div id="child-details"></div>';
     h += '<form class="row" id="extend-form" data-id="' + p.id + '" style="gap:8px;align-items:flex-end"><div><label for="x-days">Продовжити на днів</label><input class="field" id="x-days" type="number" min="1" max="' + (S.me.role === "owner" ? 730 : 30) + '" value="7" style="width:120px"></div>' +
-      '<div><label for="x-tier">Тариф</label><select class="field" id="x-tier" style="width:150px"><option value="premium">Преміум</option><option value="plus">Преміум+</option></select></div><button class="btn" type="submit">Продовжити</button></form>' +
+      choice("x-tier", "Тариф", [["premium", "Преміум"], ["plus", "Преміум+"]], "premium") + '<button class="btn" type="submit">Продовжити</button></form>' +
       (S.me.role !== "owner" ? '<p class="muted" style="margin:0;font-size:13px">Підтримка може продовжити максимум на 30 днів. Кожна дія записується в журнал.</p>' : "") + "</div>";
     return h;
   }
@@ -201,7 +236,7 @@
     return '<form class="card stack" id="staff-form"><h2 style="font-size:20px;font-weight:800">Додати працівника</h2>' +
       '<p class="muted" style="margin:0;font-size:14px">Спершу працівник реєструється на сайті (кабінет батьків) своєю робочою поштою. Потім ви додаєте його тут. При першому вході в панель він налаштує Google Authenticator.</p>' +
       '<div class="row"><div style="flex:2 1 220px"><label for="a-email">Email</label><input class="field" id="a-email" type="email" required></div><div style="flex:1 1 160px"><label for="a-name">Ім\'я</label><input class="field" id="a-name" maxlength="60" required></div>' +
-      '<div style="flex:1 1 150px"><label for="a-role">Роль</label><select class="field" id="a-role"><option value="sales">Продажі</option><option value="support">Підтримка</option></select></div></div>' +
+      "</div>" + choice("a-role", "Роль", [["sales", "Продажі", "промокоди й продажі"], ["support", "Підтримка", "чати й допомога"]], "sales") +
       '<button class="btn primary" type="submit" style="align-self:flex-start">Додати</button></form>' +
       '<div class="card"><div class="tbl"><table class="t"><tr><th>Ім\'я</th><th>Email</th><th>Роль</th><th>Статус</th><th></th></tr>' +
       list.map(function (s) {
@@ -223,7 +258,14 @@
     var el = e.target.closest("[data-act]"); if (!el) return;
     var a = el.getAttribute("data-act");
     try {
+      if (a === "pick") {
+        var id = el.getAttribute("data-for");
+        document.getElementById(id).value = el.getAttribute("data-v");
+        el.parentNode.querySelectorAll("button").forEach(function (b) { var on = b === el; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+        if (id === "s-tier" || id === "s-months") updatePrice();
+      }
       if (a === "logout") { await sb.auth.signOut(); }
+      if (a === "back-login") { S.invite = null; renderLogin(); }
       if (a === "tab") { S.tab = el.getAttribute("data-tab"); render(); }
       if (a === "deliver") { await rpc("staff_mark_delivered", { p_id: +el.getAttribute("data-id") }); toast("Позначено. Покупець побачить у кабінеті питання «Чи отримали доступ?»"); loadTab(); }
       if (a === "open-chat") { openChat(el.getAttribute("data-id")); }
@@ -239,20 +281,37 @@
     } catch (err) {}
   });
 
-  document.addEventListener("change", function (e) {
-    if (e.target.id === "s-tier" || e.target.id === "s-months") {
-      var tier = document.getElementById("s-tier").value, m = +document.getElementById("s-months").value;
-      var p = tier === "plus" ? (m === 12 ? 1199 : 149) : (m === 12 ? 799 : 99);
-      document.getElementById("s-price").textContent = "Ціна: " + p + " грн";
-    }
-  });
+  function updatePrice() {
+    var tier = document.getElementById("s-tier").value, m = +document.getElementById("s-months").value;
+    var p = tier === "plus" ? (m === 12 ? 1199 : 149) : (m === 12 ? 799 : 99);
+    document.getElementById("s-price").textContent = "Ціна: " + p + " грн";
+  }
 
   document.addEventListener("submit", async function (e) {
     var f = e.target; e.preventDefault();
     try {
       if (f.id === "login") {
-        var r = await sb.auth.signInWithPassword({ email: document.getElementById("em").value.trim(), password: document.getElementById("pw").value });
-        if (r.error) renderLogin("Неправильний email або пароль.");
+        var em = document.getElementById("em").value.trim(), pw = document.getElementById("pw").value;
+        var r = await sb.auth.signInWithPassword({ email: em, password: pw });
+        if (!r.error) return;
+        // Пароль не підійшов — можливо, це одноразовий код від власника
+        var inv = (await sb.rpc("staff_invite_check", { p_email: em, p_code: pw })).data || {};
+        if (inv.ok) { S.invite = { email: em, code: pw, role: inv.role, name: inv.name, exists: inv.exists }; renderCreatePassword(); return; }
+        renderLogin(inv.error === "locked" ? "Код заблоковано після 5 неправильних спроб. Попросіть у власника новий." : "Неправильний email, пароль або код.");
+      }
+      if (f.id === "create-pass") {
+        var p1 = document.getElementById("np1").value, p2 = document.getElementById("np2").value;
+        if (p1.length < 10) { toast("Пароль має бути не коротший за 10 символів"); return; }
+        if (p1 !== p2) { toast("Паролі не збігаються"); return; }
+        var su = await sb.auth.signUp({ email: S.invite.email, password: p1, options: { data: { name: S.invite.name, role: "dad" } } });
+        if (su.error) { toast(/already/i.test(su.error.message) ? "Цей email уже зареєстровано" : "Помилка: " + su.error.message); return; }
+        if (!su.data.session) { toast("Підтвердіть email у листі, потім увійдіть зі своїм паролем"); S.pendingInvite = S.invite.code; return; }
+        await redeemInvite(S.invite.code);
+      }
+      if (f.id === "login-existing") {
+        var le = await sb.auth.signInWithPassword({ email: S.invite.email, password: document.getElementById("op").value });
+        if (le.error) { toast("Неправильний пароль"); return; }
+        await redeemInvite(S.invite.code);
       }
       if (f.id === "mfa") {
         var code = document.getElementById("mfa-code").value.replace(/\D/g, "");

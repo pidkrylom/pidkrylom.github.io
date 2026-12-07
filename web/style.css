@@ -132,3 +132,15 @@ body{background:#F3F5FA;overflow-x:hidden}
 .chat-form{display:flex;gap:8px;padding:10px;border-top:1px solid #EEF0F4}
 .chat-form textarea{flex:1;resize:none;border:1px solid #C9CFDA;border-radius:12px;padding:8px 10px;font:inherit;font-size:14px}
 .chat-form .btn{height:auto;padding:0 14px}
+
+/* ---------- Красивий вибір ---------- */
+select.field{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:40px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%231B2A4A' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 14px center;transition:border-color .15s,box-shadow .15s}
+select.field:hover{border-color:#8E9AB3}
+.field:focus{outline:none;border-color:#1B2A4A;box-shadow:0 0 0 3px rgba(27,42,74,.15)}
+.choice{display:flex;flex-wrap:wrap;gap:6px;background:#EEF0F4;border-radius:12px;padding:4px}
+.choice button{flex:1 1 auto;min-height:40px;padding:6px 14px;border:none;border-radius:9px;background:transparent;color:#5B6475;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2;transition:background .15s,color .15s,box-shadow .15s}
+.choice button small{font-size:12px;font-weight:500;opacity:.8}
+.choice button:hover{color:#121A2B}
+.choice button.on{background:#fff;color:#121A2B;box-shadow:0 1px 3px rgba(18,26,43,.12)}
