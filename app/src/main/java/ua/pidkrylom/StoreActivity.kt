@@ -6,14 +6,36 @@ import android.os.Bundle
 import android.widget.LinearLayout
 
 /**
- * Батьки попросили питати дозволу на нові додатки:
- * магазин не відкривається, поки батьки не дозволять встановлення.
+ * Дитина почала встановлювати новий додаток, а батьки просили питати дозволу.
+ * Бубо вже натиснув «Скасувати» в Play Маркеті і питає батьків.
+ * Якщо дозволять — завантаження почнеться знову саме.
  */
 class StoreActivity : Activity() {
 
+    companion object {
+        const val EXTRA_PACKAGE = "package"
+        const val EXTRA_LABEL = "label"
+    }
+
+    private var pkg: String? = null
+    private var label: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readIntent(intent)
         showAsk()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntent(intent)
+        showAsk()
+    }
+
+    private fun readIntent(i: Intent) {
+        pkg = i.getStringExtra(EXTRA_PACKAGE)
+        label = i.getStringExtra(EXTRA_LABEL)
     }
 
     private fun page(build: (LinearLayout) -> Unit) {
@@ -27,33 +49,32 @@ class StoreActivity : Activity() {
     private fun showAsk() {
         val rules = Rules.fromString(Prefs(this).rulesJson)
         val who = if (rules.parentRole == "mom") "Мама просила" else "Тато просив"
+        val title = if (!label.isNullOrEmpty()) "Ого, ти хочеш $label!" else "Спершу спитаймо батьків"
         page { col ->
             col.addView(Ui.owl(this, 110))
-            col.addView(Ui.bubble(this, "Спершу спитаймо батьків", "$who, щоб нові додатки встановлювали лише з дозволу. Напиши, що хочеш встановити."))
-            Ask.store(this, col, onSent = { showSent() }, onGranted = { showGranted() })
-            col.addView(Ui.quiet(this, "Не зараз") { goHome() })
+            col.addView(Ui.bubble(this, title, "$who питати дозволу на нові додатки, тож я поставив завантаження на паузу. Попроси батьків, і якщо вони дозволять, завантаження почнеться саме."))
+            Ask.store(this, col, label, pkg, onSent = { showSent() }, onGranted = { startInstall() })
+            col.addView(Ui.quiet(this, "Добре, не зараз") { goHome() })
         }
     }
 
     private fun showSent() {
         page { col ->
             col.addView(Ui.owl(this))
-            col.addView(Ui.bubble(this, "Запит надіслано!", "Якщо батьки дозволять, я скажу сповіщенням, і в тебе буде 30 хвилин, щоб встановити додаток."))
+            col.addView(Ui.bubble(this, "Запит надіслано!", "Щойно батьки дозволять, я сам знову запущу завантаження і скажу тобі сповіщенням."))
             col.addView(Ui.spacer(this))
             col.addView(Ui.primary(this, "Добре") { goHome() })
         }
     }
 
-    private fun showGranted() {
-        page { col ->
-            col.addView(Ui.owl(this))
-            col.addView(Ui.bubble(this, "Дозволено!", "У тебе 30 хвилин, щоб встановити додаток."))
-            col.addView(Ui.spacer(this))
-            col.addView(Ui.primary(this, "Відкрити магазин") {
-                packageManager.getLaunchIntentForPackage("com.android.vending")?.let { startActivity(it) }
-                finish()
-            })
+    private fun startInstall() {
+        val p = pkg
+        if (p != null && GuardService.instance != null) {
+            GuardService.instance?.startInstall(p)
+        } else {
+            packageManager.getLaunchIntentForPackage("com.android.vending")?.let { startActivity(it) }
         }
+        finish()
     }
 
     private fun goHome() {

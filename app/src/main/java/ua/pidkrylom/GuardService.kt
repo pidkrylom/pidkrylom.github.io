@@ -6,11 +6,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -51,6 +53,10 @@ class GuardService : AccessibilityService() {
             "com.xiaomi.market", "com.aurora.store", "com.uptodown", "com.apkpure.aegon",
         )
 
+        private const val PLAY = "com.android.vending"
+        private val CANCEL_TEXTS = listOf("Скасувати", "Cancel", "Отмена", "Відмінити")
+        private val INSTALL_TEXTS = listOf("Встановити", "Install", "Установить")
+
         /** Рядок адреси в популярних браузерах */
         private val URL_BARS = mapOf(
             "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
@@ -81,6 +87,24 @@ class GuardService : AccessibilityService() {
     private var wasLocked = false
     private var connectedAt = 0L
     private val promptedInstalls = mutableSetOf<String>()
+
+    // Перехоплення встановлення: Бубо натискає «Скасувати», а після дозволу — «Встановити»
+    @Volatile private var cancelPkg: String? = null
+    private var cancelLabel = ""
+    private var cancelUntil = 0L
+    @Volatile private var installPkg: String? = null
+    private var installUntil = 0L
+    private val handledSessions = mutableSetOf<Int>()
+
+    private val sessionCallback = object : PackageInstaller.SessionCallback() {
+        override fun onCreated(sessionId: Int) = checkSession(sessionId)
+        override fun onBadgingChanged(sessionId: Int) = checkSession(sessionId)
+        override fun onActiveChanged(sessionId: Int, active: Boolean) = checkSession(sessionId)
+        override fun onProgressChanged(sessionId: Int, progress: Float) = checkSession(sessionId)
+        override fun onFinished(sessionId: Int, success: Boolean) {
+            handledSessions.remove(sessionId)
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -115,6 +139,7 @@ class GuardService : AccessibilityService() {
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(packageReceiver, filter)
+        runCatching { packageManager.packageInstaller.registerSessionCallback(sessionCallback, handler) }
         handler.post(tick)
     }
 
@@ -128,6 +153,7 @@ class GuardService : AccessibilityService() {
         running = false
         instance = null
         runCatching { unregisterReceiver(packageReceiver) }
+        runCatching { packageManager.packageInstaller.unregisterSessionCallback(sessionCallback) }
         handler.removeCallbacksAndMessages(null)
         io.shutdownNow()
         super.onDestroy()
@@ -168,7 +194,15 @@ class GuardService : AccessibilityService() {
                 return
             }
             val answers = r.optJSONArray("answers")
-            if (answers != null) for (i in 0 until answers.length()) Notifier.answer(this, answers.getJSONObject(i))
+            if (answers != null) for (i in 0 until answers.length()) {
+                val ans = answers.getJSONObject(i)
+                Notifier.answer(this, ans)
+                val ansPkg = ans.optString("package").takeIf { it.isNotEmpty() && it != "null" }
+                if (ans.optString("kind") == "store" && ans.optBoolean("approved") && ansPkg != null) {
+                    rules = Rules(r)
+                    handler.post { startInstall(ansPkg) }
+                }
+            }
             prefs.rulesJson = r.toString()
             if (r.optString("name").isNotEmpty()) prefs.childName = r.optString("name")
             rules = Rules(r)
@@ -256,6 +290,7 @@ class GuardService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (prefs.token == null) return
+        if (pkg == PLAY) handlePlayStore()
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg != packageName) currentPkg = pkg
@@ -281,15 +316,6 @@ class GuardService : AccessibilityService() {
 
     /** true — додаток заблоковано */
     private fun enforce(pkg: String): Boolean {
-        // Магазин додатків: спершу треба дозвіл батьків
-        if (rules.linked && rules.approveInstalls && !rules.installWindow() && pkg in STORES && !prefs.inSetup()) {
-            val now = System.currentTimeMillis()
-            if (now - lastBlockAt < 800) return true
-            lastBlockAt = now
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            startActivity(Intent(this, StoreActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-            return true
-        }
         if (rules.linked && pkg in rules.pending && pkg != packageName) {
             performGlobalAction(GLOBAL_ACTION_HOME)
             showInstallPrompt(pkg)
@@ -318,6 +344,96 @@ class GuardService : AccessibilityService() {
         val limit = r.limits[pkg]
         if (limit != null && minutes(pkg) >= limit) return "Ліміт часу для цього додатку на сьогодні закінчився."
         return null
+    }
+
+    // ---------- Новий додаток: скасувати, спитати, після дозволу встановити ----------
+
+    private fun checkSession(sessionId: Int) {
+        if (sessionId in handledSessions) return
+        val info = runCatching { packageManager.packageInstaller.getSessionInfo(sessionId) }.getOrNull() ?: return
+        val pkg = info.appPackageName ?: return
+        handledSessions += sessionId
+        interceptInstall(pkg, info.appLabel?.toString())
+    }
+
+    private fun isInstalled(pkg: String): Boolean =
+        runCatching { packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+
+    /** Почалося встановлення: якщо батьки просили питати — скасовуємо і питаємо */
+    private fun interceptInstall(pkg: String, label: String?) {
+        val r = rules
+        if (prefs.token == null || !r.linked || !r.approveInstalls || r.installWindow()) return
+        if (pkg == packageName || isInstalled(pkg)) return  // оновлення не чіпаємо
+        if (pkg == installPkg) return                       // це ми встановлюємо дозволений
+        val now = System.currentTimeMillis()
+        cancelPkg = pkg
+        cancelLabel = label?.takeIf { it.isNotBlank() } ?: pkg
+        cancelUntil = now + 25_000L
+        // Відкриваємо сторінку додатку в Play Маркеті, щоб натиснути «Скасувати»
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+                    .setPackage(PLAY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+        // Якщо кнопку не знайшли — все одно питаємо батьків
+        handler.postDelayed({
+            if (cancelPkg == pkg) {
+                cancelPkg = null
+                showStoreRequest(pkg, cancelLabel)
+            }
+        }, 25_000L)
+    }
+
+    /** Батьки дозволили: відкриваємо Play Маркет і натискаємо «Встановити» */
+    fun startInstall(pkg: String) {
+        installPkg = pkg
+        installUntil = System.currentTimeMillis() + 30_000L
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+                    .setPackage(PLAY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    private fun handlePlayStore() {
+        val now = System.currentTimeMillis()
+        val cancel = cancelPkg
+        if (cancel != null && now < cancelUntil && clickByTexts(CANCEL_TEXTS, prefix = true)) {
+            cancelPkg = null
+            val label = cancelLabel
+            handler.postDelayed({ showStoreRequest(cancel, label) }, 700)
+        }
+        if (installPkg != null && now < installUntil && clickByTexts(INSTALL_TEXTS, prefix = false)) {
+            installUntil = now  // натиснули один раз
+        }
+    }
+
+    /** Знайти на екрані кнопку з таким текстом і натиснути її */
+    private fun clickByTexts(texts: List<String>, prefix: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
+        for (t in texts) {
+            val nodes = root.findAccessibilityNodeInfosByText(t) ?: continue
+            for (n in nodes) {
+                val label = (n.text ?: n.contentDescription)?.toString()?.trim() ?: continue
+                val match = label.equals(t, ignoreCase = true) || (prefix && label.startsWith(t, ignoreCase = true))
+                if (!match || !n.isVisibleToUser) continue
+                var c: AccessibilityNodeInfo? = n
+                while (c != null && !c.isClickable) c = c.parent
+                if (c != null && c.isEnabled && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            }
+        }
+        return false
+    }
+
+    private fun showStoreRequest(pkg: String, label: String) {
+        startActivity(
+            Intent(this, StoreActivity::class.java)
+                .putExtra(StoreActivity.EXTRA_PACKAGE, pkg)
+                .putExtra(StoreActivity.EXTRA_LABEL, label)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
     }
 
     private fun showLock() {

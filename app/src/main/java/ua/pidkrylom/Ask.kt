@@ -73,9 +73,10 @@ object Ask {
     }
 
     /** «Попросити новий додаток» ще до встановлення */
-    fun store(a: Activity, col: LinearLayout, onSent: () -> Unit, onGranted: () -> Unit) {
+    fun store(a: Activity, col: LinearLayout, presetName: String?, pkg: String?, onSent: () -> Unit, onGranted: () -> Unit) {
         col.addView(Ui.label(a, "Який додаток хочеш встановити?", Ui.TEXT, 16f))
         val name = Ui.input(a, "Наприклад: Minecraft")
+        if (!presetName.isNullOrEmpty()) name.setText(presetName)
         col.addView(name)
         col.addView(Ui.label(a, "Навіщо він тобі? (необов'язково)"))
         val msg = Ui.input(a, "Наприклад: грати з другом", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
@@ -85,7 +86,7 @@ object Ask {
             if (n.isEmpty()) { toast(a, "Напиши назву додатку"); return@primary }
             val token = Prefs(a).token ?: return@primary
             bg {
-                val r = runCatching { Api.requestStore(token, n, msg.text.toString().trim()) }.getOrNull()
+                val r = runCatching { Api.requestStore(token, n, msg.text.toString().trim(), pkg) }.getOrNull()
                 a.runOnUiThread { if (r?.optBoolean("ok") == true) onSent() else toast(a, "Не вдалося надіслати. Перевір інтернет.") }
             }
         })
@@ -93,7 +94,7 @@ object Ask {
             val token = Prefs(a).token ?: return@pinBlock
             val n = name.text.toString().trim().ifEmpty { "Новий додаток" }
             bg {
-                val r = runCatching { Api.pinGrant(token, "store", null, n, null, pin) }.getOrNull()
+                val r = runCatching { Api.pinGrant(token, "store", pkg, n, null, pin) }.getOrNull()
                 if (r != null && r.optBoolean("ok")) refreshRules(a)
                 a.runOnUiThread { if (r != null && r.optBoolean("ok")) onGranted() else pinError(a, r) }
             }

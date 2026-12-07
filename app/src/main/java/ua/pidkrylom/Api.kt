@@ -76,8 +76,13 @@ object Api {
             .put("p_label", label).put("p_minutes", minutes).put("p_message", message))
 
     /** Попросити дозволу встановити новий додаток */
-    fun requestStore(token: String, name: String, message: String): JSONObject =
-        rpc("child_request_store", JSONObject().put("p_token", token).put("p_name", name).put("p_message", message))
+    fun requestStore(token: String, name: String, message: String, pkg: String?): JSONObject =
+        rpc("child_request_store", JSONObject().put("p_token", token).put("p_name", name).put("p_message", message)
+            .put("p_package", pkg ?: JSONObject.NULL))
+
+    /** «Ні, це не мій тато/мама» — від'єднатися й отримати новий код */
+    fun rejectParent(token: String): JSONObject =
+        rpc("child_reject_parent", JSONObject().put("p_token", token))
 
     /** Код батьків одразу дає дозвіл: kind = "time" або "store" */
     fun pinGrant(token: String, kind: String, pkg: String?, label: String, minutes: Int?, pin: String): JSONObject =

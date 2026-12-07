@@ -42,7 +42,13 @@ class Prefs(context: Context) {
 
     fun inSetup(): Boolean = System.currentTimeMillis() < setupUntil
 
+    /** Дитина підтвердила «Так, це мій тато/мама» */
+    var parentConfirmed: Boolean
+        get() = sp.getBoolean("parent_confirmed", false)
+        set(v) = sp.edit().putBoolean("parent_confirmed", v).apply()
+
     fun clearChild() {
+        sp.edit().remove("parent_confirmed").apply()
         sp.edit().remove("token").remove("child_name").remove("code").remove("rules").remove("mode").apply()
     }
 

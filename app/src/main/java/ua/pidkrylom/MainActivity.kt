@@ -62,6 +62,7 @@ class MainActivity : Activity() {
                 val rules = Rules.fromString(prefs.rulesJson)
                 when {
                     !rules.linked -> showCode()
+                    !prefs.parentConfirmed -> showLinked()
                     Usage.allGranted(this) -> {
                         val total = PhoneLock.totalMinutes(this, Usage.todayByApp(this), Usage.homePackages(this), rules)
                         if (PhoneLock.reason(rules, total) != null) startActivity(Intent(this, LockActivity::class.java))
@@ -183,14 +184,35 @@ class MainActivity : Activity() {
         return if (rules.parentRole == "mom") "Твою маму звати $n." else "Твого тата звати $n."
     }
 
+    /** Батьки ввели код: Бубо питає, чи це справді тато/мама */
     private fun showLinked() {
         current = ::showLinked
         val rules = Rules.fromString(prefs.rulesJson)
+        val who = when {
+            rules.parentName.isEmpty() -> if (rules.parentRole == "mom") "твоя мама" else "твій тато"
+            rules.parentRole == "mom" -> "твоя мама ${rules.parentName}"
+            else -> "твій тато ${rules.parentName}"
+        }
         show { col ->
             col.addView(Ui.owl(this))
-            col.addView(Ui.bubble(this, "Ура, тепер ми разом!", parentPhrase(rules)))
+            col.addView(Ui.bubble(this, "Хтось ввів твій код!", "Це $who?"))
             col.addView(Ui.spacer(this))
-            col.addView(Ui.primary(this, "Далі") { showPermissions() })
+            col.addView(Ui.primary(this, "Так") {
+                prefs.parentConfirmed = true
+                showPermissions()
+            })
+            col.addView(Ui.secondary(this, "Ні") {
+                val token = prefs.token ?: return@secondary
+                background({
+                    val r = Api.rejectParent(token)
+                    prefs.code = r.optString("code", prefs.code)
+                    prefs.rulesJson = Api.poll(token).toString()
+                    runOnUiThread {
+                        toast("Добре, я від'єднав цю людину. Ось новий код — передай його лише своїм батькам.")
+                        showCode()
+                    }
+                }) { toast("Немає зв'язку з сервером. Спробуй ще раз.") }
+            })
         }
     }
 
@@ -264,7 +286,7 @@ class MainActivity : Activity() {
         val rules = Rules.fromString(prefs.rulesJson)
         show { col ->
             col.addView(Ui.owl(this, 96).also { Ui.breathe(it) })
-            col.addView(Ui.bubble(this, "Бубо на варті!", "Привіт, ${prefs.childName.ifEmpty { "друже" }}! ${parentPhrase(rules)}"))
+            col.addView(Ui.bubble(this, "Бубо на варті!", "Привіт, ${prefs.childName.ifEmpty { "друже" }}! Я поруч, якщо що — питай."))
             col.addView(Ui.tabs(this, listOf("Сьогодні", "Обмеження", "Налаштування"), doneTab) { doneTab = it; showDone() })
             when (doneTab) {
                 0 -> todayTab(col, rules)
@@ -501,6 +523,7 @@ class MainActivity : Activity() {
                     } else {
                         prefs.mode = "child"
                         prefs.token = r.getString("token")
+                        prefs.parentConfirmed = true
                         val poll = Api.poll(r.getString("token"))
                         prefs.rulesJson = poll.toString()
                         prefs.childName = poll.optString("name")

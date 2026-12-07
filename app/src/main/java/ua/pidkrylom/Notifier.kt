@@ -33,13 +33,14 @@ object Notifier {
         val (title, text) = when (a.optString("kind")) {
             "time" -> if (approved) "Батьки дали ще $minutes хв!" to (if (a.isNull("package")) "Можна користуватися телефоном." else "Можна відкривати $label.")
                       else "Батьки не дали ще часу" to "Можна поговорити з ними про це пізніше."
-            "store" -> if (approved) "Можна встановити $label!" to "Батьки дозволили. У тебе 30 хвилин, щоб встановити додаток."
+            "store" -> if (approved) "Можна встановити $label!" to "Батьки дозволили. Завантаження почнеться само, або натисни тут."
                        else "Батьки не дозволили $label" to "Можна поговорити з ними про це пізніше."
             "install" -> if (approved) "$label дозволено!" to "Можеш відкривати." else "Батьки не дозволили $label" to "Додаток залишиться заблокованим."
             else -> return
         }
+        val pkg = a.optString("package").takeIf { it.isNotEmpty() && it != "null" }
         val open = if (a.optString("kind") == "store" && approved)
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(label)))
+            Intent(Intent.ACTION_VIEW, Uri.parse(if (pkg != null) "market://details?id=$pkg" else "market://search?q=" + Uri.encode(label)))
         else Intent(c, MainActivity::class.java)
         val pi = PendingIntent.getActivity(
             c, (title + text).hashCode(), open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
