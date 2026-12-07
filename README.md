@@ -17,7 +17,7 @@
 
 1. **Supabase.** Відкрийте SQL Editor, вставте весь `supabase/schema.sql` і натисніть Run.
 2. **Ключі.** У `web/config.js` впишіть `SUPABASE_URL` і `SUPABASE_ANON_KEY`. Їх бере і сайт, і APK.
-3. **Supabase → Authentication → URL Configuration.** Site URL: `https://vadim20150515.github.io/pid-krylom/app.html`.
+3. **Supabase → Authentication → URL Configuration.** Site URL: `https://pidkrylom.github.io/app.html`.
 4. **GitHub → Settings → Pages.** Source: **GitHub Actions**.
 5. Після кожного `push` у `main` GitHub Actions збирає APK у **Releases → latest** і викладає сайт на GitHub Pages.
 
