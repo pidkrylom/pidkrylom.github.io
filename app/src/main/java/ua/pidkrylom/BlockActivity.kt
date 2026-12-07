@@ -46,7 +46,8 @@ class BlockActivity : Activity() {
             col.addView(Ui.bubble(this, if (app.isNotEmpty()) "$app заблоковано" else "Бубо каже: стоп!", reason))
             col.addView(Ui.label(this, "Решта телефону працює як завжди.", size = 14f).apply { gravity = Gravity.CENTER })
             col.addView(Ui.spacer(this))
-            if (pkg.isNotEmpty()) col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
+            val premium = Rules.fromString(Prefs(this).rulesJson).premium
+            if (pkg.isNotEmpty() && premium) col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
             col.addView(Ui.secondary(this, "На головний екран") { goHome() })
         }
     }

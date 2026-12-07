@@ -27,7 +27,7 @@
     apps: [], sites: [], events: [], requests: [],
     authMode: params.get("mode") === "reg" ? "reg" : "login",
     regName: params.get("name") || "", regRole: params.get("role") === "mom" ? "mom" : "dad",
-    authMsg: "", add: null, lock: null, pin: null, tipIndex: Math.floor(Math.random() * 12), guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
+    authMsg: "", add: null, lock: null, pin: null, plans: null, plan: { premium: true }, tipIndex: Math.floor(Math.random() * 12), guide: null, hasPin: true, confirmDelete: false, busy: false, animate: true
   };
 
   // ---------- Допоміжні ----------
@@ -104,6 +104,8 @@
     if (!curChild()) S.cur = S.children.length ? S.children[0].id : null;
     await loadRequests();
     await loadChild();
+    var pl = await sb.rpc("parent_plan");
+    if (!pl.error && pl.data) S.plan = pl.data;
     var hp = await sb.rpc("parent_has_pin");
     S.hasPin = hp.error ? true : !!hp.data;
     S.animate = true;
@@ -132,7 +134,7 @@
   }
 
   async function refresh() {
-    if (!S.user || S.add || S.lock || S.pin || S.guide) return;
+    if (!S.user || S.add || S.lock || S.pin || S.guide || S.plans) return;
     var a = document.activeElement;
     if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return;
     var c = await sb.from("children").select("*").order("created_at");
@@ -244,6 +246,11 @@
           (t[0] === "overview" && nReq ? '<span class="badge">' + nReq + "</span>" : "") + "</button>";
       }).join("") + "</nav>";
     }
+    var pu = S.plan && S.plan.premium_until ? new Date(S.plan.premium_until) : null;
+    var daysLeft = pu ? Math.ceil((pu - Date.now()) / 86400000) : 0;
+    h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px' + (S.plan.premium ? ';border:2px solid #1B2A4A' : "") + '"><b style="font-size:15px">Тариф: ' + (S.plan.premium ? "Преміум" : "Безкоштовний") + "</b>" +
+      '<span class="muted" style="font-size:13px">' + (S.plan.premium ? "Діє до " + pu.toLocaleDateString("uk-UA") + (daysLeft <= 3 ? " (залишилось днів: " + daysLeft + ")" : "") : "1 дитина й базові функції. Преміум — 99 грн/міс.") + "</span>" +
+      '<button class="btn small' + (S.plan.premium ? "" : " primary") + '" data-act="plans">' + (S.plan.premium ? "Тарифи й промокод" : "Отримати Преміум") + "</button></div>";
     h += '<div class="card" style="padding:16px;display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">Код батьків</b>' +
       '<span class="muted" style="font-size:13px">' + (S.hasPin ? "Створено. Його вводять на телефоні дитини, щоб дозволити новий додаток або вимкнути контроль." : "Ще не створено. Придумайте свій код, щоб давати дозволи дитині.") + "</span>" +
       '<button class="btn small' + (S.hasPin ? "" : " primary") + '" data-act="pin-start">' + (S.hasPin ? "Змінити код" : "Створити код") + "</button></div>";
@@ -330,6 +337,8 @@
     var t = [];
     if (k.last_seen && !k.protection_ok) t.push(["На телефоні " + k.name + " не ввімкнено захист. Відкрийте «Під Крилом» на телефоні дитини й увімкніть три дозволи.", null, null]);
     if (k.battery != null && k.battery <= 15 && !k.charging) t.push(["Телефон дитини майже розряджений (" + k.battery + "%). Нагадайте поставити його на зарядку.", null, null]);
+    if (S.plan && S.plan.premium && S.plan.premium_until && (new Date(S.plan.premium_until) - Date.now()) < 3 * 86400000)
+      t.push(["Преміум закінчується " + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + ". Без нього вимкнуться дозвіл на нові додатки й «ще часу».", "Тарифи", "plans"]);
     if (!S.hasPin) t.push(["Створіть код батьків: з ним ви дозволяєте нові додатки й додатковий час прямо на телефоні дитини.", "Створити код", "pin-start"]);
     var top = S.apps.filter(function (a) { return !a.unlimited && !a.limit_min && !a.blocked && a.used_today_min >= 60; })[0];
     if (top) t.push([top.label + " — уже " + fmtMin(top.used_today_min) + " сьогодні. Можна дати цьому додатку ліміт.", "До додатків", "tab:apps"]);
@@ -385,7 +394,9 @@
     }
     if (S.tab === "apps") {
       h += '<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><b>Питати дозволу на нові додатки</b><div class="muted" style="font-size:14px">Магазин додатків не відкриється, поки ви не дозволите встановлення. Якщо додаток потрапить на телефон іншим шляхом, він буде заблокований до вашого дозволу.</div></div>' +
-        '<button class="switch ' + (k.approve_installs ? "on" : "") + '" role="switch" aria-checked="' + !!k.approve_installs + '" aria-label="Питати дозволу на нові додатки" data-act="approve-toggle"></button></div>';
+        (S.plan.premium
+          ? '<button class="switch ' + (k.approve_installs ? "on" : "") + '" role="switch" aria-checked="' + !!k.approve_installs + '" aria-label="Питати дозволу на нові додатки" data-act="approve-toggle"></button>'
+          : '<button class="btn small" data-act="plans">Преміум</button>') + "</div>";
       h += '<div class="card" style="padding:8px 20px">';
       if (!S.apps.length) h += '<p class="muted">Список додатків з\'явиться за хвилину після того, як на телефоні дитини увімкнуть захист.</p>';
       var opts = [["", "Без ліміту"], ["15", "15 хв"], ["30", "30 хв"], ["60", "1 год"], ["120", "2 год"]];
@@ -551,6 +562,22 @@
       "</div></div></div>", "Як це працює");
   }
 
+
+  function renderPlans() {
+    var why = S.plans.reason === "child" ? '<div class="warn">На безкоштовному тарифі можна під\'єднати одну дитину. Щоб додати ще, потрібен Преміум.</div>' : "";
+    var mail = CFG.SUPPORT_EMAIL || "pidkrylom.app@gmail.com";
+    setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Тарифи" style="max-width:560px">' +
+      '<h2 style="font-size:24px;font-weight:800">Тарифи «Під Крилом»</h2>' + why +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' +
+      '<div class="card" style="padding:14px"><b>Безкоштовно</b><div style="font-size:24px;font-weight:800;margin:4px 0">0 грн</div><div class="muted" style="font-size:13px;line-height:1.6">1 дитина<br>Блокування й ліміти<br>Шкільний і нічний режим<br>Сайти, блокування телефону</div></div>' +
+      '<div class="card" style="padding:14px;border:2px solid #1B2A4A"><b>Преміум</b><div style="font-size:24px;font-weight:800;margin:4px 0">99 грн<span class="muted" style="font-size:13px;font-weight:500"> / міс</span></div><div class="muted" style="font-size:13px;line-height:1.6">або 799 грн / рік<br><b style="color:#121A2B">До 5 дітей</b><br><b style="color:#121A2B">Дозвіл на нові додатки</b><br><b style="color:#121A2B">«Ще часу» від дитини</b></div></div></div>' +
+      (S.plan.premium ? '<div class="pill green" style="align-self:flex-start">У вас Преміум до ' + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + "</div>" : "") +
+      '<div><b>Як купити</b><p class="muted" style="margin:4px 0 0;font-size:14px">Оплата карткою на сайті з\'явиться незабаром. Поки напишіть на <a href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent("Преміум Під Крилом") + '">' + esc(mail) + "</a>, і ми надішлемо промокод після оплати.</p></div>" +
+      '<form class="row" id="promo-form" style="gap:8px;flex-wrap:nowrap"><label for="promo-in" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Промокод</label>' +
+      '<input class="field" id="promo-in" placeholder="Промокод" autocomplete="off" style="flex:1 1 auto;min-width:0;text-transform:uppercase"><button class="btn primary" type="submit">Активувати</button></form>' +
+      '<button class="btn" style="border:none" data-act="plans-close">Закрити</button></div></div>', "Тарифи");
+  }
+
   function renderPin() {
     setModal('<div class="modal-bg"><div class="modal stack" role="dialog" aria-label="Код батьків">' +
       '<h2 style="font-size:22px;font-weight:800">' + (S.hasPin ? "Змінити код батьків" : "Створіть код батьків") + "</h2>" +
@@ -564,6 +591,7 @@
 
   function renderModal() {
     if (S.guide) return renderGuide();
+    if (S.plans) return renderPlans();
     if (S.pin) return renderPin();
     if (S.lock) return renderLockModal();
     var a = S.add;
@@ -824,10 +852,13 @@
         }
         case "add-start": S.add = { step: 1 }; renderModal(); break;
         case "guide": S.guide = { step: 0 }; renderModal(); break;
+        case "plans": S.plans = {}; renderModal(); break;
+        case "plans-close": S.plans = null; renderModal(); break;
         case "tip-next": S.tipIndex++; S.animate = false; render(); break;
         case "tip-go": {
           var go = el.getAttribute("data-go");
           if (go === "pin-start") { S.pin = true; renderModal(); }
+          else if (go === "plans") { S.plans = {}; renderModal(); }
           else { S.tab = go.slice(4); S.animate = true; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
           break;
         }
@@ -889,6 +920,21 @@
     e.preventDefault();
     try {
       if (f.id === "auth-form") return submitAuth();
+      if (f.id === "promo-form") {
+        var pc = document.getElementById("promo-in").value.trim();
+        if (!pc) { toast("Введіть промокод"); return; }
+        var pr2 = await sb.rpc("parent_redeem_promo", { p_code: pc });
+        if (pr2.error) return fail(pr2.error);
+        var perr = pr2.data && pr2.data.error;
+        if (perr) {
+          toast({ bad_code: "Такого промокоду немає або він закінчився", used_up: "Цей промокод уже використали", already: "Ви вже вводили цей промокод" }[perr] || "Не вдалося");
+          return;
+        }
+        S.plans = null; renderModal();
+        toast("Преміум активовано до " + new Date(pr2.data.premium_until).toLocaleDateString("uk-UA") + "!");
+        await loadAll();
+        return;
+      }
       if (f.id === "pin-form") {
         var p1 = document.getElementById("pin1").value, p2 = document.getElementById("pin2").value;
         if (!/^[0-9]{4,8}$/.test(p1)) { toast("Код — від 4 до 8 цифр"); return; }
@@ -916,6 +962,8 @@
         var c = await sb.rpc("parent_claim", { p_code: code });
         S.busy = false;
         if (c.error) { renderModal(); return fail(c.error); }
+        if (c.data && c.data.error === "need_premium") { S.add = null; S.plans = { reason: "child" }; renderModal(); return; }
+        if (c.data && c.data.error === "max_children") { renderModal(); toast("У Преміум можна під'єднати до 5 дітей."); return; }
         if (c.data && c.data.error) { renderModal(); toast("Неправильний код. Перевірте цифри на телефоні дитини."); return; }
         S.cur = c.data.child_id;
         S.add = { step: 2, childId: c.data.child_id, name: c.data.name,

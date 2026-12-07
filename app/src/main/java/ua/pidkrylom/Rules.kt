@@ -19,6 +19,8 @@ class Rules(json: JSONObject?) {
     private val nightStart: Int = minutesOf(nightStartText)
     private val nightEnd: Int = minutesOf(nightEndText)
     val approveInstalls: Boolean = json?.optBoolean("approve_installs") ?: false
+    /** У батьків Преміум: «ще часу» і дозвіл на нові додатки */
+    val premium: Boolean = json?.optBoolean("premium", true) ?: true
     /** Батьки дали ще часу для всього телефону — до цього моменту (мс) */
     val freeUntilMs: Long? = json?.let { if (it.isNull("free_until_ms") || !it.has("free_until_ms")) null else it.optLong("free_until_ms") }
     /** Батьки дозволили встановлювати додатки — до цього моменту (мс) */

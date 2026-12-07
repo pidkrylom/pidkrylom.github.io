@@ -32,6 +32,7 @@ object Ask {
         when {
             r == null -> toast(a, "Немає інтернету. Спробуй ще раз.")
             r.optString("error") == "no_pin" -> toast(a, "Батьки ще не створили код батьків.")
+            r.optString("error") == "need_premium" -> toast(a, "Ця функція доступна з тарифом Преміум у батьків.")
             r.optString("error") == "too_many" -> toast(a, "Забагато спроб. Попроси батьків на сайті.")
             else -> toast(a, "Неправильний код")
         }

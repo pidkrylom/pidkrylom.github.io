@@ -94,7 +94,7 @@ class LockActivity : Activity() {
                 })
             }
         }
-        col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
+        if (rules.premium) col.addView(Ui.primary(this, "Попросити ще часу") { showAsk() })
         col.addView(Ui.secondary(this, "Подзвонити") { call() })
         setContentView(root)
         Ui.animateIn(col)
