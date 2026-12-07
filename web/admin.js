@@ -41,7 +41,7 @@
     who.innerHTML = "";
     root.innerHTML = '<main style="padding:56px 20px;display:flex;justify-content:center"><form class="card stack fade-in" id="login" style="width:100%;max-width:420px;padding:32px">' +
       '<h1 style="font-size:24px;font-weight:800">Вхід для працівників</h1>' +
-      '<p class="muted" style="margin:0;font-size:14px">Лише для працівників «Під Крилом». Після пароля потрібен код з Google Authenticator.</p>' +
+      '<p class="muted" style="margin:0;font-size:14px">Лише для працівників «Під Крилом». Пароль той самий, що й у кабінеті на сайті.</p>' +
       '<div><label for="em">Робочий email</label><input class="field" id="em" type="email" required autocomplete="username"></div>' +
       '<div><label for="pw">Пароль</label><input class="field" id="pw" type="password" required autocomplete="current-password"></div>' +
       '<button class="btn primary big" type="submit">Увійти</button>' + (msg ? '<div class="warn">' + esc(msg) + "</div>" : "") + "</form></main>";
@@ -51,7 +51,6 @@
     var me = (await sb.rpc("staff_me")).data;
     if (!me) { renderLogin("Цей акаунт не має доступу до панелі. Зверніться до власника."); await sb.auth.signOut(); return; }
     S.me = me;
-    if (!me.aal2) return renderMfa();
     S.tab = "home";
     render();
   }
@@ -176,7 +175,7 @@
     document.querySelectorAll(".chat-list button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-id") === parent); });
   }
   setInterval(async function () {
-    if (!S.me || !S.me.aal2 || S.tab !== "chats" || document.activeElement && document.activeElement.id === "reply") return;
+    if (!S.me || S.tab !== "chats" || document.activeElement && document.activeElement.id === "reply") return;
     try { S.data.threads = await rpc("staff_threads"); var pane = document.getElementById("pane"); if (pane) { pane.innerHTML = chatsHtml(); if (S.chat) openChat(S.chat); } } catch (e) {}
   }, 8000);
 
