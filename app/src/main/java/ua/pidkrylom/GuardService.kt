@@ -222,6 +222,11 @@ class GuardService : AccessibilityService() {
             runCatching { report(token) }
         }
         applySuspension()
+        // Раз на 6 годин — чи не вийшла нова версія
+        if (now - prefs.lastUpdateCheck > 6 * 3600_000L) {
+            prefs.lastUpdateCheck = now
+            runCatching { Updater.checkNewer() }.getOrNull()?.let { Notifier.update(this, it.versionName) }
+        }
         val whole = phoneLock()
         handler.post {
             if (whole != null) showLock()

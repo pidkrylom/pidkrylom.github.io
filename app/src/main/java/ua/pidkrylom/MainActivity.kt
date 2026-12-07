@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        UpdateActivity.checkAndOffer(this)
         if (Build.VERSION.SDK_INT >= 33 && prefs.token != null &&
             checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
@@ -437,7 +438,17 @@ class MainActivity : Activity() {
         col.addView(Ui.card(this).apply {
             addView(Ui.usageRow(this@MainActivity, "Ім'я", prefs.childName))
             addView(Ui.usageRow(this@MainActivity, "Телефон", Prefs.deviceName()))
+            addView(Ui.usageRow(this@MainActivity, "Версія «Під Крилом»", BuildConfig.VERSION_NAME))
             addView(Ui.usageRow(this@MainActivity, if (rules.parentRole == "mom") "Мама" else "Тато", rules.parentName.ifEmpty { "—" }))
+        })
+        col.addView(Ui.secondary(this, "Перевірити оновлення") {
+            Thread {
+                val info = runCatching { Updater.checkNewer() }.getOrNull()
+                runOnUiThread {
+                    if (info == null) toast("У тебе найновіша версія!")
+                    else startActivity(Intent(this, UpdateActivity::class.java).putExtra(UpdateActivity.EXTRA_NAME, info.versionName))
+                }
+            }.start()
         })
         col.addView(Ui.sectionTitle(this, "БАТЬКІВСЬКИЙ КОНТРОЛЬ"))
         if (!rules.removeRequested) {

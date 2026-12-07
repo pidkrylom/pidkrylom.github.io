@@ -16,10 +16,13 @@ android {
         applicationId = "ua.pidkrylom"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        // Кожна збірка на GitHub отримує новий номер — так додаток знає, що вийшло оновлення
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 100 + run
+        versionName = "1.$run"
         buildConfigField("String", "SUPABASE_URL", "\"${configValue("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${configValue("SUPABASE_ANON_KEY")}\"")
+        buildConfigField("String", "SITE_URL", "\"${configValue("SITE_URL")}\"")
     }
 
     signingConfigs {
@@ -53,4 +56,5 @@ android {
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.core:core:1.13.1")
 }

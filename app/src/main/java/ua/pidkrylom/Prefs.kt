@@ -42,6 +42,16 @@ class Prefs(context: Context) {
 
     fun inSetup(): Boolean = System.currentTimeMillis() < setupUntil
 
+    /** Користувач натиснув «Пізніше» на оновленні — не питати до цього часу */
+    var updateSnoozeUntil: Long
+        get() = sp.getLong("update_snooze", 0L)
+        set(v) = sp.edit().putLong("update_snooze", v).apply()
+
+    /** Коли служба востаннє перевіряла оновлення */
+    var lastUpdateCheck: Long
+        get() = sp.getLong("update_checked", 0L)
+        set(v) = sp.edit().putLong("update_checked", v).apply()
+
     /** Дитина підтвердила «Так, це мій тато/мама» */
     var parentConfirmed: Boolean
         get() = sp.getBoolean("parent_confirmed", false)

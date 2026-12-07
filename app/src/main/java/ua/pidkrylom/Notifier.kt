@@ -56,4 +56,21 @@ object Notifier {
             .build()
         runCatching { ensureChannel(c).notify((title + text).hashCode(), n) }
     }
+
+    /** Вийшла нова версія «Під Крилом» */
+    fun update(c: Context, versionName: String) {
+        val pi = PendingIntent.getActivity(
+            c, 4242, Intent(c, UpdateActivity::class.java).putExtra(UpdateActivity.EXTRA_NAME, versionName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = Notification.Builder(c, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("Є нова версія «Під Крилом»")
+            .setContentText("Натисни, щоб оновити. Налаштування збережуться.")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        runCatching { ensureChannel(c).notify(4242, n) }
+    }
 }
