@@ -8,6 +8,9 @@ const SECRET = Deno.env.get("TG_SECRET") ?? "";
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SITE = "https://pidkrylom.github.io";
 const SUPPORT_EMAIL = "pidkrylom.app@gmail.com";
+// Telegram ID власника (через кому) — їм доступна тестова оплата /test за 1 ⭐
+const ADMINS = (Deno.env.get("TG_ADMINS") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const isAdmin = (id: number) => ADMINS.includes(String(id));
 
 function serverKey(): string {
   const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -26,6 +29,7 @@ const PLANS: Record<string, { tier: string; months: number; stars: number; title
   "premium:12": { tier: "premium", months: 12, stars: 999,  title: "Преміум на 1 рік",     text: "До 5 дітей, дозвіл на нові додатки, «ще часу», код батьків. Вигідніше на третину." },
   "plus:1":     { tier: "plus",    months: 1,  stars: 190,  title: "Преміум+ на 1 місяць", text: "Усе з Преміум, до 10 дітей і завдання з нагородами." },
   "plus:12":    { tier: "plus",    months: 12, stars: 1499, title: "Преміум+ на 1 рік",    text: "Усе з Преміум, до 10 дітей і завдання з нагородами. Вигідніше на третину." },
+  "premium:0":  { tier: "premium", months: 0,  stars: 1,    title: "Тест оплати",          text: "1 день Преміуму. Зірку бот одразу поверне." },
 };
 
 async function tg(method: string, body: Record<string, unknown>) {
@@ -97,6 +101,13 @@ async function onMessage(m: any) {
       console.error("PAYMENT NOT SAVED", p.telegram_payment_charge_id, from, e);
       res = { error: "server" };
     }
+    if (tier === "premium" && months === "0" && isAdmin(from)) {
+      const back = await tg("refundStarPayment", { user_id: from, telegram_payment_charge_id: p.telegram_payment_charge_id });
+      await say(chat, res.ok
+        ? `✅ Тест пройшов! Оплата дійшла до бази, Преміум додано на 1 день (до ${date(res.premium_until)}).\n${back.ok ? "Зірку повернено ⭐" : "Зірку повернути не вдалося: " + esc(back.description)}`
+        : `❌ Оплата пройшла, але база відповіла помилкою: ${esc(res.error)}. ${back.ok ? "Зірку повернено." : ""}`);
+      return;
+    }
     if (res.ok && !res.duplicate) {
       await say(chat, `🎉 Дякуємо! Оплату отримано.\n\nУ вас <b>${tierName(res.tier)}</b> до ${date(res.premium_until)}
 Оновіть сторінку кабінету — усе вже працює.`);
@@ -131,6 +142,19 @@ async function onMessage(m: any) {
     return;
   }
 
+  if (cmd === "/myid") {
+    await say(chat, `Ваш Telegram ID: <code>${from}</code>`);
+    return;
+  }
+
+  if (cmd === "/test") {
+    if (!isAdmin(from)) { await say(chat, "Ця команда лише для власника. Додайте свій ID (/myid) у секрет TG_ADMINS."); return; }
+    const me = await rpc("tg_whoami", { p_tg: from });
+    if (!me.linked) { await say(chat, notLinked, { reply_markup: openSite }); return; }
+    await onCallback({ id: "", from: { id: from }, data: "buy:premium:0" });
+    return;
+  }
+
   if (cmd === "/paysupport") {
     await say(chat,
       `Питання щодо оплати? Напишіть у чат підтримки в кабінеті (кнопка внизу зліва) або на ${SUPPORT_EMAIL}. Вкажіть пошту акаунта й дату оплати.\n\nЯкщо Преміум не ввімкнувся або щось не працює, ми продовжимо доступ або повернемо зірки.`);
@@ -150,10 +174,10 @@ async function onMessage(m: any) {
 
 // deno-lint-ignore no-explicit-any
 async function onCallback(c: any) {
-  await tg("answerCallbackQuery", { callback_query_id: c.id });
+  if (c.id) await tg("answerCallbackQuery", { callback_query_id: c.id });
   const key = String(c.data ?? "").replace(/^buy:/, "");
   const plan = PLANS[key];
-  if (!plan) return;
+  if (!plan || (plan.months === 0 && !isAdmin(c.from.id))) return;
   const me = await rpc("tg_whoami", { p_tg: c.from.id });
   if (!me.linked) { await say(c.from.id, notLinked, { reply_markup: openSite }); return; }
   await tg("sendInvoice", {
@@ -170,7 +194,9 @@ async function onCallback(c: any) {
 async function onPreCheckout(p: any) {
   const plan = PLANS[String(p.invoice_payload)];
   let ok = false, error = "Щось пішло не так. Спробуйте ще раз або напишіть /paysupport";
-  if (plan && p.currency === "XTR") {
+  if (plan && plan.months === 0 && !isAdmin(p.from.id)) {
+    // тест лише для власника
+  } else if (plan && p.currency === "XTR") {
     const r = await rpc("tg_check", { p_tg: p.from.id, p_tier: plan.tier, p_months: plan.months, p_stars: p.total_amount });
     ok = !!r.ok;
     if (r.error === "not_linked") error = "Спершу з'єднайте бота з акаунтом: кабінет → Тарифи → «Купити за ⭐ у Telegram».";
