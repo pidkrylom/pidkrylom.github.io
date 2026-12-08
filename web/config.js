@@ -4,5 +4,6 @@ window.PK_CONFIG = {
   SUPABASE_ANON_KEY: "sb_publishable_UwbZKaWYgG6DO_7bJ0NQqA_uFb3X6mG",
   SITE_URL: "https://pidkrylom.github.io",
   SUPPORT_EMAIL: "pidkrylom.app@gmail.com",
+  TG_BOT: "Pid_Krylom_bot",
   APK_URL: "https://github.com/pidkrylom/pidkrylom.github.io/releases/latest/download/pid-krylom.apk"
 };

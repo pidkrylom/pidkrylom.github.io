@@ -634,7 +634,11 @@
       col("Преміум", "99 грн / міс", "або 799 грн / рік", "<b style=\"color:#121A2B\">До 5 дітей</b><br>Дозвіл на нові додатки<br>«Ще часу» від дитини<br>Код батьків на телефоні", S.plan.premium && S.plan.tier === "premium") +
       col("Преміум+", "149 грн / міс", "або 1199 грн / рік", "Усе з Преміум<br><b style=\"color:#121A2B\">До 10 дітей</b><br><b style=\"color:#121A2B\">Завдання з нагородами</b>", S.plan.premium && S.plan.tier === "plus") + "</div>" +
       (S.plan.premium ? '<div class="pill green" style="align-self:flex-start">У вас ' + (S.plan.tier === "plus" ? "Преміум+" : "Преміум") + " до " + new Date(S.plan.premium_until).toLocaleDateString("uk-UA") + "</div>" : "") +
-      '<div><b>Як купити</b><p class="muted" style="margin:4px 0 0;font-size:14px">Напишіть у чат (кнопка внизу зліва) або на <a href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent("Преміум Під Крилом") + '">' + esc(mail) + "</a>. Після оплати ми надішлемо промокод, а тут ви підтвердите, що отримали доступ.</p></div>" +
+      '<div class="card stack" style="padding:14px;gap:8px"><b>Купити зараз за зірками Telegram ⭐</b>' +
+      '<p class="muted" style="margin:0;font-size:14px">Преміум — 125 ⭐ / міс або 999 ⭐ / рік. Преміум+ — 190 ⭐ / міс або 1499 ⭐ / рік. Відкриється наш бот @' + esc(CFG.TG_BOT || "Pid_Krylom_bot") + ', він уже знатиме ваш акаунт. Після оплати тариф увімкнеться сам.</p>' +
+      (S.plans.waitTg ? '<div class="pill green" style="align-self:flex-start">Після оплати поверніться сюди — тариф оновиться сам</div>' : "") +
+      '<button class="btn primary big" data-act="tg-buy"' + (S.plans.tgBusy ? " disabled" : "") + '>' + (S.plans.tgBusy ? "Відкриваю Telegram…" : "⭐ Купити в Telegram") + "</button></div>" +
+      '<div><b>Інший спосіб</b><p class="muted" style="margin:4px 0 0;font-size:14px">Напишіть у чат (кнопка внизу зліва) або на <a href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent("Преміум Під Крилом") + '">' + esc(mail) + "</a> — надішлемо промокод. Промокод вводьте тут:</p></div>" +
       '<form class="row" id="promo-form" style="gap:8px;flex-wrap:nowrap"><label for="promo-in" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Промокод</label>' +
       '<input class="field" id="promo-in" placeholder="Промокод" autocomplete="off" style="flex:1 1 auto;min-width:0;text-transform:uppercase"><button class="btn primary" type="submit">Активувати</button></form>' +
       '<button class="btn" style="border:none" data-act="plans-close">Закрити</button></div></div>', "Тарифи");
@@ -932,6 +936,19 @@
         case "task-del": await sb.rpc("parent_delete_task", { p_id: +el.getAttribute("data-id") }); await loadChild(); S.animate = false; render(); break;
         case "chat-toggle": toggleChat(); break;
         case "plans-close": S.plans = null; renderModal(); break;
+        case "tg-buy": {
+          // Нова вкладка відкривається одразу (інакше браузер її заблокує), адресу ставимо після відповіді
+          var inApp = /[?&]app=1/.test(location.search);
+          var win = inApp ? null : window.open("", "_blank");
+          S.plans.tgBusy = true; renderModal();
+          var tl = await sb.rpc("parent_tg_link");
+          S.plans.tgBusy = false;
+          if (tl.error || !tl.data || !tl.data.token) { if (win) win.close(); toast("Не вдалося відкрити Telegram. Спробуйте ще раз."); renderModal(); break; }
+          var tgUrl = "https://t.me/" + (CFG.TG_BOT || "Pid_Krylom_bot") + "?start=" + tl.data.token;
+          S.plans.waitTg = true; renderModal();
+          if (win) win.location.href = tgUrl; else location.href = tgUrl;
+          break;
+        }
         case "tip-next": S.tipIndex++; S.animate = false; render(); break;
         case "tip-go": {
           var go = el.getAttribute("data-go");
@@ -1092,6 +1109,16 @@
   }
 
   document.addEventListener("click", onClick);
+  // Повернулися з Telegram — перевіряємо, чи тариф уже ввімкнувся
+  document.addEventListener("visibilitychange", async function () {
+    if (document.visibilityState !== "visible" || !S.plans || !S.plans.waitTg) return;
+    var before = S.plan && S.plan.premium_until;
+    await loadAll();
+    if (S.plan && S.plan.premium_until && S.plan.premium_until !== before) {
+      S.plans = null; renderModal();
+      toast("🎉 Оплату отримано! " + (S.plan.tier === "plus" ? "Преміум+" : "Преміум") + " до " + new Date(S.plan.premium_until).toLocaleDateString("uk-UA"));
+    } else if (S.plans) renderModal();
+  });
   document.addEventListener("change", onChange);
   document.addEventListener("submit", onSubmit);
 

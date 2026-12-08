@@ -73,3 +73,12 @@ select id, email, 'Вадим', 'owner' from auth.users where email = 'pidkrylom
 ```
 
 Працівника додає власник у панелі → «Працівники» (працівник спершу реєструється на сайті своєю робочою поштою).
+
+## Оплата зірками Telegram (@Pid_Krylom_bot)
+
+1. Supabase → SQL Editor → запустити `supabase/update-12.sql`.
+2. Supabase → Edge Functions → Deploy a new function → Via Editor → назва `telegram-bot` → вставити `supabase/functions/telegram-bot/index.ts` → Deploy. У налаштуваннях функції вимкнути «Verify JWT».
+3. Edge Functions → Secrets: `TG_BOT_TOKEN` (токен від @BotFather), `TG_SECRET` (будь-який довгий пароль з літер і цифр).
+4. Відкрити в браузері `https://<project>.supabase.co/functions/v1/telegram-bot?setup=<TG_SECRET>` — бот підключиться.
+
+Ціни: Преміум 125 ⭐/міс, 999 ⭐/рік; Преміум+ 190 ⭐/міс, 1499 ⭐/рік (`_tg_stars` у SQL і `PLANS` у боті — міняти в обох місцях).

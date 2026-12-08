@@ -122,7 +122,11 @@
   async function loadTab() {
     var pane = document.getElementById("pane");
     try {
-      if (S.tab === "home") pane.innerHTML = homeHtml(await rpc("staff_stats"));
+      if (S.tab === "home") {
+        var st = await rpc("staff_stats");
+        if (S.me.role === "owner") { try { st.stars = await rpc("staff_stars"); } catch (e) { st.stars = null; } }
+        pane.innerHTML = homeHtml(st);
+      }
       if (S.tab === "sales") pane.innerHTML = salesHtml(await rpc("staff_list_sales", { p_limit: 200 }));
       if (S.tab === "promos") pane.innerHTML = promosHtml(await rpc("staff_list_promos"));
       if (S.tab === "chats") { S.data.threads = await rpc("staff_threads"); pane.innerHTML = chatsHtml(); if (S.chat) openChat(S.chat, true); }
@@ -152,6 +156,15 @@
         '<div class="card st">Підтверджено покупцями<b>' + money(r.confirmed) + '</b></div><div class="card st">Проблемних продажів<b style="color:' + (r.problems ? "#B42318" : "#121A2B") + '">' + r.problems + "</b></div></div>";
       if (r.by_month && r.by_month.length) h += '<div class="card"><b>По місяцях</b><div class="tbl"><table class="t"><tr><th>Місяць</th><th>Сума</th></tr>' + r.by_month.map(function (m) { return "<tr><td>" + esc(m.month) + "</td><td>" + money(m.sum) + "</td></tr>"; }).join("") + "</table></div></div>";
       if (r.by_seller && r.by_seller.length) h += '<div class="card"><b>По працівниках</b><div class="tbl"><table class="t"><tr><th>Продавець</th><th>Продажів</th><th>Сума</th></tr>' + r.by_seller.map(function (m) { return "<tr><td>" + esc(m.seller) + "</td><td>" + m.count + "</td><td>" + money(m.sum) + "</td></tr>"; }).join("") + "</table></div></div>";
+    }
+    if (st.stars) {
+      var z = st.stars;
+      h += '<h2 style="font-size:20px;font-weight:800;margin-top:8px">Telegram ⭐</h2><div class="grid2">' +
+        '<div class="card st">Усього зірок<b>' + z.total + ' ⭐</b></div><div class="card st">Цього місяця<b>' + z.this_month + ' ⭐</b></div>' +
+        '<div class="card st">Оплат<b>' + z.count + '</b></div><div class="card st">Приблизно в гривнях<b>≈ ' + money(Math.round(z.total * 0.013 * 41)) + "</b></div></div>";
+      if (z.last && z.last.length) h += '<div class="card"><b>Останні оплати</b><div class="tbl"><table class="t"><tr><th>Дата</th><th>Батьки</th><th>Тариф</th><th>Зірок</th></tr>' + z.last.map(function (p) {
+        return "<tr><td>" + new Date(p.created_at).toLocaleString("uk-UA") + "</td><td>" + esc(p.email || "—") + "</td><td>" + (p.tier === "plus" ? "Преміум+" : "Преміум") + " · " + (p.months === 12 ? "рік" : "місяць") + "</td><td>" + p.stars + "</td></tr>";
+      }).join("") + "</table></div></div>";
     }
     return h;
   }
